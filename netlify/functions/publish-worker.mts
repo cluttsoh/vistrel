@@ -1,0 +1,37 @@
+// Scheduled every minute by Netlify. Drains the publish queue through the
+// player platform (mock until VNNOX credentials exist).
+import type { Config } from "@netlify/functions";
+import { createClient } from "@supabase/supabase-js";
+import { processPublishQueue } from "../../src/lib/publish/worker";
+import { createPlayerPlatform } from "../../src/lib/vnnox/index";
+
+export default async () => {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const secret = process.env.SUPABASE_SECRET_KEY;
+  if (!url || !secret) {
+    console.warn("publish-worker: Supabase env vars missing; skipping run.");
+    return;
+  }
+  const db = createClient(url, secret, { auth: { persistSession: false } });
+
+  const platform = createPlayerPlatform(process.env, {
+    onCall: async (call) => {
+      await db.from("vnnox_call_log").insert({
+        method: call.method,
+        endpoint: call.endpoint,
+        status_code: call.statusCode ?? null,
+        vnnox_code: call.vendorCode ?? null,
+        duration_ms: call.durationMs,
+        request_id: call.requestId,
+        response: call.response ?? null,
+      });
+    },
+  });
+
+  const result = await processPublishQueue(db, platform);
+  if (result.claimed > 0) console.log("publish-worker", result);
+};
+
+export const config: Config = {
+  schedule: "* * * * *",
+};

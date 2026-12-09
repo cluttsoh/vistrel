@@ -1,0 +1,96 @@
+// Vendor-neutral shapes the rest of the app uses. Nothing outside src/lib/vnnox
+// should know VNNOX field names, so another player platform (LAN SDK, a
+// different vendor) can replace it behind the same PlayerPlatform interface.
+
+export type PlayerId = string;
+
+export interface MediaAsset {
+  /** Signed HTTPS URL the player downloads from (we host all media). */
+  url: string;
+  md5: string;
+  sizeBytes: number;
+  kind: "image" | "video";
+  widthPx: number;
+  heightPx: number;
+  /** Video length; images use the slide duration instead. */
+  durationMs?: number;
+}
+
+export interface ProgramSlide {
+  media: MediaAsset;
+  durationSeconds: number;
+  transition: "cut" | "fade";
+}
+
+export interface ProgramWindow {
+  /** ISO dates (YYYY-MM-DD) in the panel's time zone. */
+  startDate: string;
+  endDate: string;
+  /** 0 = Sunday. Omit for every day. */
+  weekdays?: number[];
+  /** HH:MM, 24-hour. Omit for all day. */
+  startTime?: string;
+  endTime?: string;
+}
+
+export interface PublishProgramInput {
+  playerIds: PlayerId[];
+  name: string;
+  widthPx: number;
+  heightPx: number;
+  slides: ProgramSlide[];
+  /** Omit to play until replaced. */
+  windows?: ProgramWindow[];
+}
+
+export interface EmergencyInput {
+  playerIds: PlayerId[];
+  slides: ProgramSlide[];
+  /** Omit to play until cancelled. */
+  durationSeconds?: number;
+}
+
+export interface PlayerStatus {
+  playerId: PlayerId;
+  online: boolean;
+  lastSeenAt?: string;
+  firmwareVersion?: string;
+  widthPx?: number;
+  heightPx?: number;
+}
+
+export interface RegisteredPlayer {
+  serialNumber: string;
+  playerId: PlayerId;
+}
+
+/** One HTTP exchange with the vendor, for the call log and dashboards. */
+export interface CallRecord {
+  method: string;
+  endpoint: string;
+  statusCode?: number;
+  vendorCode?: string;
+  durationMs: number;
+  requestId: string;
+  response?: unknown;
+}
+
+export class PlayerPlatformError extends Error {
+  constructor(
+    message: string,
+    readonly options: { retryable: boolean; statusCode?: number; vendorCode?: string; raw?: unknown },
+  ) {
+    super(message);
+    this.name = "PlayerPlatformError";
+  }
+}
+
+/** Thrown by live-adapter methods whose request body is not mapped yet. */
+export class NotImplementedYetError extends PlayerPlatformError {
+  constructor(what: string) {
+    super(`${what} is not wired to VNNOX yet (needs API credentials and a test T/TU player).`, {
+      retryable: false,
+    });
+    this.name = "NotImplementedYetError";
+  }
+}
