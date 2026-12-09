@@ -2,7 +2,7 @@
 
 Multi-tenant web app for churches (and later schools and businesses) to manage,
 schedule and monitor content on NovaStar T/TU-series LED poster players through
-the VNNOX / NovaCloud Open Platform API. Live at **vistrel.cloud** (Netlify).
+the VNNOX / NovaCloud Open Platform API. Live at **vistrel.cloud** (Netlify site `vistrelcloud`, https://vistrelcloud.netlify.app).
 
 Product spec: v1 spec doc and clickable mockups (linked from the project).
 Brand: Vistrel Cloud lockups from the brand pack (`public/brand/`), Montserrat + Inter,
@@ -60,13 +60,13 @@ TEST_DATABASE_URL=postgres://... npm run db:test   # migrations + RLS tests on a
 ## Netlify setup (one time)
 
 1. Add new site from Git, pick `cluttsoh/vistrel`, branch `main`. Netlify reads `netlify.toml`.
-2. Environment variables: everything in `.env.example`, with `NEXT_PUBLIC_SITE_URL=https://vistrel.cloud` and the real `SUPABASE_SECRET_KEY` (mark it secret).
+2. Environment variables: everything in `.env.example`, with `NEXT_PUBLIC_SITE_URL` set to the live address (`https://vistrelcloud.netlify.app` until the domain is attached, then `https://vistrel.cloud`) and the real `SUPABASE_SECRET_KEY` (mark it secret).
 3. Domain management: add `vistrel.cloud` and follow Netlify's DNS instructions.
 
 ## Supabase dashboard settings (one time)
 
 - Authentication > Sign In / Providers: turn **off** "Allow new users to sign up" (invite only). Enable Google if wanted.
-- Authentication > URL Configuration: Site URL `https://vistrel.cloud`; redirect URLs `https://vistrel.cloud/**`, `http://localhost:3000/**`, `https://*--vistrel-cloud.netlify.app/**`.
+- Authentication > URL Configuration: Site URL `https://vistrel.cloud`; redirect URLs `https://vistrel.cloud/**`, `https://vistrelcloud.netlify.app/**`, `https://*--vistrelcloud.netlify.app/**` (deploy previews), `http://localhost:3000/**`.
 - Authentication > Emails: point the Invite and Magic Link templates at
   `{{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&type=invite&next=/o` (use `type=magiclink` for magic links) so links work on any device.
 - First staff account: invite yourself from Authentication > Users, sign in once, then in the SQL Editor run
