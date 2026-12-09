@@ -105,6 +105,6 @@ describe("live platform transport", () => {
 
   it("says plainly which calls are not mapped yet", async () => {
     const platform = new VnnoxPlayerPlatform({ appKey: "k", appSecret: "s" });
-    await expect(platform.registerPlayers(["X"])).rejects.toBeInstanceOf(NotImplementedYetError);
+    await expect(platform.registerPlayers()).rejects.toBeInstanceOf(NotImplementedYetError);
   });
 });

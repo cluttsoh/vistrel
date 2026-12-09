@@ -1,0 +1,63 @@
+import Link from "next/link";
+import { Button, Card, Field, Notice, PageHeader, Select, StatusDot } from "@/components/ui";
+import { requireStaff } from "@/lib/auth";
+import { createOrganization } from "../actions";
+
+export default async function OrganizationsPage(props: PageProps<"/admin/organizations">) {
+  const { supabase, staffRole } = await requireStaff();
+  const { error } = await props.searchParams;
+  const { data: orgs } = await supabase
+    .from("organizations")
+    .select("id, name, slug, kind, status, plan, created_at, panels(count)")
+    .order("name");
+
+  const canCreate = staffRole === "platform_owner" || staffRole === "support";
+
+  return (
+    <>
+      <PageHeader title="Organizations" subtitle="Every church, school and business on Vistrel Cloud." />
+      {typeof error === "string" && <div className="mb-4"><Notice tone="error">{error}</Notice></div>}
+      <div className="grid gap-6 lg:grid-cols-[1fr_340px]">
+        <Card className="p-0">
+          <table className="w-full text-sm">
+            <thead className="text-left text-xs uppercase tracking-widest text-muted">
+              <tr><th className="p-4">Name</th><th className="p-4">Kind</th><th className="p-4">Panels</th><th className="p-4">Status</th></tr>
+            </thead>
+            <tbody className="divide-y divide-line">
+              {(orgs ?? []).map((o) => (
+                <tr key={o.id} className="hover:bg-midnight-3">
+                  <td className="p-4"><Link href={`/admin/organizations/${o.id}`} className="font-semibold hover:text-cyan">{o.name}</Link></td>
+                  <td className="p-4 capitalize text-muted">{o.kind}</td>
+                  <td className="p-4">{(o.panels as unknown as { count: number }[])?.[0]?.count ?? 0}</td>
+                  <td className="p-4"><StatusDot status={o.status as "active"} /></td>
+                </tr>
+              ))}
+              {(orgs ?? []).length === 0 && (
+                <tr><td colSpan={4} className="p-6 text-center text-muted">No organizations yet.</td></tr>
+              )}
+            </tbody>
+          </table>
+        </Card>
+
+        {canCreate && (
+          <Card>
+            <h2 className="mb-4 text-lg font-semibold">Add an organization</h2>
+            <form action={createOrganization} className="space-y-4">
+              <Field label="Name" name="name" required placeholder="Grace Fellowship" />
+              <Field label="Web address" name="slug" placeholder="grace-fellowship" hint="Leave blank to make one from the name." />
+              <Select label="Kind" name="kind" defaultValue="church">
+                <option value="church">Church</option>
+                <option value="school">School</option>
+                <option value="business">Business</option>
+                <option value="other">Other</option>
+              </Select>
+              <Field label="Time zone" name="time_zone" defaultValue="America/New_York" />
+              <Field label="Owner email" name="owner_email" type="email" required hint="They get an invitation by email." />
+              <Button className="w-full">Create and invite owner</Button>
+            </form>
+          </Card>
+        )}
+      </div>
+    </>
+  );
+}

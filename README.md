@@ -1,36 +1,86 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Vistrel Cloud
 
-## Getting Started
+Multi-tenant web app for churches (and later schools and businesses) to manage,
+schedule and monitor content on NovaStar T/TU-series LED poster players through
+the VNNOX / NovaCloud Open Platform API. Live at **vistrel.cloud** (Netlify).
 
-First, run the development server:
+Product spec: v1 spec doc and clickable mockups (linked from the project).
+Brand: Vistrel Cloud lockups from the brand pack (`public/brand/`), Montserrat + Inter,
+Midnight `#0A0F1A`, Cloud blue `#3B6BFF`.
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+## Stack and why
+
+| Layer | Choice | Why |
+| --- | --- | --- |
+| Web app | Next.js 16 (App Router, TypeScript, Tailwind 4) | Server Components and Server Actions keep secrets (Supabase secret key, VNNOX AppSecret) on the server; one codebase serves the mobile-first church portal and the staff admin. |
+| Hosting | Netlify | Native Next.js support, preview deploys per PR, and Scheduled Functions for the publish worker. |
+| Database, auth, files | Supabase (Postgres 17) | Row-level security enforces tenant isolation in the database itself; built-in email/magic-link/Google sign-in; private storage with signed URLs for media players download. |
+| Player platform | `src/lib/vnnox` adapter | All VNNOX code sits behind one `PlayerPlatform` interface, so a LAN SDK or another vendor can replace it (spec risk table). |
+
+## How tenants stay separated
+
+- `organizations` is the tenant root (`kind` = church, school, business, other; UI wording follows `kind`, nothing hard-codes "church").
+- Every tenant row carries `org_id`; composite foreign keys stop a row pointing at another tenant's panel or media.
+- RLS policies call helpers in the non-exposed `private` schema (`is_member`, `has_org_role`, `can_read_org`). Suspended tenants are locked out.
+- Roles: `owner`, `admin`, `editor`, `contributor` per organization; staff roles `platform_owner`, `support`, `installer`, `read_only` in `platform_staff`.
+- Staff can read any tenant ("view as", read-only). Changing a tenant's data needs an **assist** support session with a reason; it lasts 2 hours and every change is tagged with it in `audit_log`, which the tenant owner can see.
+- VNNOX player IDs (`panel_vnnox`), workgroups (`organization_vnnox`), the call log and raw publish payloads are never granted to client roles. Only server code with the service role reads them.
+- Media lives in the private `media` bucket under `<org_id>/...`; storage policies use the same helpers.
+
+`supabase/tests/rls_isolation.sql` proves it: cross-tenant reads and writes, role limits,
+suspension, invitations, support sessions and the queue. It passed locally and on the live project (in a rolled-back transaction).
+
+## Project layout
+
+```
+src/app/login, auth/*        sign-in (password, magic link, Google), callbacks, sign-out
+src/app/o                    organization picker (accepts pending invitations)
+src/app/o/[slug]/*           tenant portal: Now playing, Screens, Library, Plan ahead, Settings
+src/app/admin/*              staff admin: fleet, organizations, view-as/assist, panel registry, audit log
+src/app/api/vnnox/callback   VNNOX screenshot/status callbacks (stub)
+src/lib/supabase/*           browser, server, proxy and service-role clients
+src/lib/vnnox/*              PlayerPlatform interface, mock, live transport, signing, rate limiter
+src/lib/publish/worker.ts    drains publish_jobs through the player platform
+netlify/functions/publish-worker.mts   runs the worker every minute
+supabase/migrations          schema, RLS, functions, storage (versions match the live project)
+supabase/tests               RLS tests + stubs for running them on plain Postgres
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+## Local development
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+```bash
+npm install
+cp .env.example .env.local      # fill in SUPABASE_SECRET_KEY
+npm run dev                     # http://localhost:3000
+npm test                        # unit tests (VNNOX signing, rate limiter, worker)
+npm run typecheck && npm run lint
+TEST_DATABASE_URL=postgres://... npm run db:test   # migrations + RLS tests on a scratch DB
+```
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+## Netlify setup (one time)
 
-## Learn More
+1. Add new site from Git, pick `cluttsoh/vistrel`, branch `main`. Netlify reads `netlify.toml`.
+2. Environment variables: everything in `.env.example`, with `NEXT_PUBLIC_SITE_URL=https://vistrel.cloud` and the real `SUPABASE_SECRET_KEY` (mark it secret).
+3. Domain management: add `vistrel.cloud` and follow Netlify's DNS instructions.
 
-To learn more about Next.js, take a look at the following resources:
+## Supabase dashboard settings (one time)
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+- Authentication > Sign In / Providers: turn **off** "Allow new users to sign up" (invite only). Enable Google if wanted.
+- Authentication > URL Configuration: Site URL `https://vistrel.cloud`; redirect URLs `https://vistrel.cloud/**`, `http://localhost:3000/**`, `https://*--vistrel-cloud.netlify.app/**`.
+- Authentication > Emails: point the Invite and Magic Link templates at
+  `{{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&type=invite&next=/o` (use `type=magiclink` for magic links) so links work on any device.
+- First staff account: invite yourself from Authentication > Users, sign in once, then in the SQL Editor run
+  `insert into public.platform_staff (user_id, role) select id, 'platform_owner' from auth.users where email = 'you@example.com';`
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+## VNNOX status
 
-## Deploy on Vercel
+The live adapter (`VNNOX_MODE=live`) already signs requests (AppKey, Nonce, CurTime,
+SHA-256 CheckSum), rate-limits to stay under 15/s and 1,500/h, times out, maps errors and
+logs every call. Endpoint request bodies are deliberately **not** guessed: each method names
+its endpoint and throws `NotImplementedYetError` until we have API credentials and a test
+T/TU player on the bench (build step 1 in the spec). Until then `VNNOX_MODE=mock` runs everything in memory.
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+## Next build steps
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+Uploads with auto-fit, playlists, schedules and the default playlist; team invitations from
+Settings; publishing through the queue; then the VNNOX bench test to map each endpoint.

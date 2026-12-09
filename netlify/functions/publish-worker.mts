@@ -5,7 +5,7 @@ import { createClient } from "@supabase/supabase-js";
 import { processPublishQueue } from "../../src/lib/publish/worker";
 import { createPlayerPlatform } from "../../src/lib/vnnox/index";
 
-export default async () => {
+const publishWorker = async () => {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const secret = process.env.SUPABASE_SECRET_KEY;
   if (!url || !secret) {
@@ -31,6 +31,8 @@ export default async () => {
   const result = await processPublishQueue(db, platform);
   if (result.claimed > 0) console.log("publish-worker", result);
 };
+
+export default publishWorker;
 
 export const config: Config = {
   schedule: "* * * * *",

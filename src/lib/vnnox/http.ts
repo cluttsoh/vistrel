@@ -47,7 +47,7 @@ export class VnnoxPlayerPlatform implements PlayerPlatform {
   }
 
   // POST /v2/player/iot-add: up to 100 serial numbers, main account only.
-  async registerPlayers(_serialNumbers: string[]): Promise<RegisteredPlayer[]> {
+  async registerPlayers(): Promise<RegisteredPlayer[]> {
     throw new NotImplementedYetError("registerPlayers (POST /v2/player/iot-add)");
   }
 
@@ -69,12 +69,12 @@ export class VnnoxPlayerPlatform implements PlayerPlatform {
     throw new NotImplementedYetError("cancelEmergency (emergency program cancel endpoint)");
   }
 
-  async setBrightness(playerIds: PlayerId[], _percent: number): Promise<void> {
+  async setBrightness(playerIds: PlayerId[]): Promise<void> {
     assertBatch(playerIds);
     throw new NotImplementedYetError("setBrightness (real-time control)");
   }
 
-  async setScreenPower(playerIds: PlayerId[], _on: boolean): Promise<void> {
+  async setScreenPower(playerIds: PlayerId[]): Promise<void> {
     assertBatch(playerIds);
     throw new NotImplementedYetError("setScreenPower (real-time control)");
   }
@@ -84,7 +84,7 @@ export class VnnoxPlayerPlatform implements PlayerPlatform {
     throw new NotImplementedYetError("restart (real-time control)");
   }
 
-  async requestScreenshot(_playerId: PlayerId, _noticeUrl: string): Promise<void> {
+  async requestScreenshot(): Promise<void> {
     throw new NotImplementedYetError("requestScreenshot (screenshot with noticeUrl callback)");
   }
 
