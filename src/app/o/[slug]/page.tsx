@@ -1,23 +1,27 @@
+import Link from "next/link";
+import { PanelSimulator } from "@/components/panel-simulator";
 import { ButtonLink, Card, PageHeader, StatusDot } from "@/components/ui";
+import { loadPlaylists, loadScheduleRows, loadScreens, rulesForScreen } from "@/lib/content/data";
 import { loadOrg } from "@/lib/tenant";
 
-// "Now playing": one card per screen. Live thumbnails arrive with snapshots.
+// "Now playing": one card per screen, each a live simulator of what the
+// schedule puts on it. Real panel snapshots arrive with the VNNOX integration.
 export default async function TenantHome(props: PageProps<"/o/[slug]">) {
   const { slug } = await props.params;
   const { supabase, org, words } = await loadOrg(slug);
 
-  const { data: panels } = await supabase
-    .from("panels")
-    .select("id, friendly_name, serial_number, status, width_px, height_px, last_seen_at, campuses(name)")
-    .eq("org_id", org.id)
-    .order("friendly_name");
+  const [panels, rows, playlists] = await Promise.all([
+    loadScreens(supabase, org.id),
+    loadScheduleRows(supabase, org.id),
+    loadPlaylists(supabase, org.id),
+  ]);
 
   return (
     <>
       <PageHeader title="Now playing" subtitle={`What's on every screen at your ${words.org}.`} />
 
       <div className="mb-8 grid gap-3 sm:grid-cols-3">
-        <ButtonLink href={`/o/${slug}/library`} className="min-h-16 text-base">Change what&apos;s showing</ButtonLink>
+        <ButtonLink href={`/o/${slug}/playlists`} className="min-h-16 text-base">Change what&apos;s showing</ButtonLink>
         <ButtonLink href={`/o/${slug}/schedule`} variant="secondary" className="min-h-16 text-base">Plan ahead</ButtonLink>
         <span
           title="Emergency messages arrive in a later build step"
@@ -30,18 +34,26 @@ export default async function TenantHome(props: PageProps<"/o/[slug]">) {
       {panels && panels.length > 0 ? (
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {panels.map((p) => (
-            <Card key={p.id} className="overflow-hidden p-0">
-              <div className="flex aspect-[3/4] items-center justify-center bg-gradient-to-b from-midnight-3 to-midnight text-xs uppercase tracking-widest text-muted">
-                Live picture coming soon
+            <Card key={p.id} className="p-4">
+              <div className="bg-gradient-to-b from-midnight-3 to-midnight px-6 pt-4 pb-1 -mx-4 -mt-4 mb-3 rounded-t-2xl">
+                <PanelSimulator
+                  widthPx={p.widthPx}
+                  heightPx={p.heightPx}
+                  timeZone={org.time_zone}
+                  rules={rulesForScreen(rows, p)}
+                  playlists={playlists}
+                  className="mx-auto max-w-[180px]"
+                />
               </div>
-              <div className="space-y-1 p-4">
+              <div className="space-y-1">
                 <div className="flex items-center justify-between">
-                  <span className="font-semibold">{p.friendly_name ?? p.serial_number}</span>
-                  <StatusDot status={p.status as "online" | "offline" | "unknown"} />
+                  <Link href={`/o/${slug}/panels/${p.id}`} className="font-semibold hover:underline">
+                    {p.name}
+                  </Link>
+                  <StatusDot status={p.status} />
                 </div>
                 <p className="text-xs text-muted">
-                  {(p.campuses as unknown as { name: string } | null)?.name ?? `All ${words.site}s`}
-                  {p.width_px && p.height_px ? ` · ${p.width_px}×${p.height_px}` : ""}
+                  {p.campus ?? `All ${words.site}s`} · {p.widthPx}×{p.heightPx}
                 </p>
               </div>
             </Card>

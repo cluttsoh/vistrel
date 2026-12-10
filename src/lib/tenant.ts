@@ -64,6 +64,9 @@ export async function loadOrg(slug: string) {
 
   const supportMode = (session?.mode as "view" | "assist" | undefined) ?? (role ? null : "view");
   const canManage = role === "owner" || role === "admin" || supportMode === "assist";
+  // Playlists and schedules: editors and up. Uploads: every member.
+  const canEdit = canManage || role === "editor";
+  const canUpload = canEdit || role === "contributor";
 
-  return { supabase, userId, org, role, supportMode, canManage, words: vocabulary(org.kind) };
+  return { supabase, userId, org, role, supportMode, canManage, canEdit, canUpload, words: vocabulary(org.kind) };
 }

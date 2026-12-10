@@ -6,6 +6,7 @@
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { PlayerPlatform } from "../vnnox/adapter";
+import { buildProgramForPanel, type ProgramDraft } from "./program";
 import {
   PlayerPlatformError,
   type EmergencyInput,
@@ -35,10 +36,16 @@ export function retryDelayMs(attempts: number): number {
   return 60_000 * 2 ** Math.max(0, attempts - 1);
 }
 
+export interface WorkerOptions {
+  maxJobs?: number;
+  /** Builds a screen's program from the database. Swappable in tests. */
+  buildProgram?: (db: SupabaseClient, panelId: string) => Promise<ProgramDraft>;
+}
+
 export async function processPublishQueue(
   db: SupabaseClient,
   platform: PlayerPlatform,
-  { maxJobs = 20 }: { maxJobs?: number } = {},
+  { maxJobs = 20, buildProgram = buildProgramForPanel }: WorkerOptions = {},
 ): Promise<WorkerResult> {
   const result: WorkerResult = { claimed: 0, succeeded: 0, failed: 0, retried: 0 };
 
@@ -48,7 +55,7 @@ export async function processPublishQueue(
 
   for (const job of (jobs ?? []) as PublishJob[]) {
     try {
-      await runJob(db, platform, job);
+      await runJob(db, platform, job, buildProgram);
       await db
         .from("publish_jobs")
         .update({ status: "succeeded", last_error: null })
@@ -83,7 +90,7 @@ export async function processPublishQueue(
   return result;
 }
 
-async function playerIdFor(db: SupabaseClient, panelId: string | null): Promise<string> {
+async function playerIdFor(db: SupabaseClient, platform: PlayerPlatform, panelId: string | null): Promise<string> {
   if (!panelId) throw new PlayerPlatformError("Job has no panel", { retryable: false });
   const { data, error } = await db
     .from("panel_vnnox")
@@ -92,21 +99,34 @@ async function playerIdFor(db: SupabaseClient, panelId: string | null): Promise<
     .maybeSingle();
   if (error) throw new Error(error.message);
   if (!data?.player_id) {
+    // The mock player stands in for any screen, bound or not, so the whole flow works before VNNOX.
+    if (platform.name === "mock") return `mock-${panelId}`;
     throw new PlayerPlatformError("Panel is not bound to a VNNOX player yet", { retryable: false });
   }
   return data.player_id as string;
 }
 
-async function runJob(db: SupabaseClient, platform: PlayerPlatform, job: PublishJob) {
-  const playerId = await playerIdFor(db, job.panel_id);
+async function runJob(
+  db: SupabaseClient,
+  platform: PlayerPlatform,
+  job: PublishJob,
+  buildProgram: NonNullable<WorkerOptions["buildProgram"]>,
+) {
+  const playerId = await playerIdFor(db, platform, job.panel_id);
   const p = job.payload;
 
   switch (job.kind) {
-    case "program":
-      return platform.publishProgram({
-        ...(p as unknown as Omit<PublishProgramInput, "playerIds">),
-        playerIds: [playerId],
-      });
+    case "program": {
+      // Jobs normally carry no program: it is built at send time, so a burst of
+      // edits sends the latest state and signed media URLs start fresh.
+      const draft = Array.isArray(p.slides)
+        ? (p as unknown as Omit<PublishProgramInput, "playerIds">)
+        : await buildProgram(db, job.panel_id as string);
+      await platform.publishProgram({ ...draft, playerIds: [playerId] });
+      // Keep a copy of what was sent (service-only column) for support and the simulator.
+      await db.from("publish_jobs").update({ payload: { ...p, sent: draft } }).eq("id", job.id);
+      return;
+    }
     case "emergency":
       if (p.cancel) return platform.cancelEmergency([playerId]);
       return platform.startEmergency({

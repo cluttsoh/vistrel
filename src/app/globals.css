@@ -41,3 +41,13 @@ h3 {
   height: 2px;
   background: linear-gradient(90deg, #00c6ff, #3b6bff 40%, #9b4dff 70%, #ff3ec9);
 }
+
+/* Panel simulator: slides fade in over the previous one. */
+@keyframes sim-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}

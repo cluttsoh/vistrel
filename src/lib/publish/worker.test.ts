@@ -49,9 +49,35 @@ describe("publish worker", () => {
 
   it("fails jobs for panels with no VNNOX player, without retrying", async () => {
     const { db, updates } = fakeDb([job({})], {});
-    const res = await processPublishQueue(db, new MockPlayerPlatform());
+    const live = Object.assign(new MockPlayerPlatform(), { name: "vnnox" as const });
+    const res = await processPublishQueue(db, live as never);
     expect(res.failed).toBe(1);
     expect(updates[0].values.status).toBe("failed");
+  });
+
+  it("in mock mode, stands in for screens that have no player yet", async () => {
+    const platform = new MockPlayerPlatform();
+    const { db } = fakeDb([job({})], {});
+    const res = await processPublishQueue(db, platform);
+    expect(res.succeeded).toBe(1);
+    expect(platform.players.get("mock-panel-1")?.brightness).toBe(30);
+  });
+
+  it("builds program jobs from the database at send time", async () => {
+    const platform = new MockPlayerPlatform();
+    const { db, updates } = fakeDb([job({ kind: "program", payload: { reason: "schedule changed" } })], {});
+    const draft = {
+      name: "Lobby",
+      widthPx: 1080,
+      heightPx: 1920,
+      slides: [],
+      scheduled: [],
+      plannedThrough: "2026-12-23",
+    };
+    const res = await processPublishQueue(db, platform, { buildProgram: async () => draft });
+    expect(res.succeeded).toBe(1);
+    expect(platform.players.get("mock-panel-1")?.program?.name).toBe("Lobby");
+    expect(updates[0].values.payload).toMatchObject({ reason: "schedule changed", sent: draft });
   });
 
   it("backs off 1, 2, 4, 8 minutes", () => {

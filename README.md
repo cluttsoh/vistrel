@@ -35,13 +35,19 @@ suspension, invitations, support sessions and the queue. It passed locally and o
 ```
 src/app/login, auth/*        sign-in (password, magic link, Google), callbacks, sign-out
 src/app/o                    organization picker (accepts pending invitations)
-src/app/o/[slug]/*           tenant portal: Now playing, Screens, Library, Plan ahead, Settings
+src/app/o/[slug]/*           tenant portal: Now playing, Screens (+ simulator), Library, Playlists, Plan ahead, Settings
 src/app/admin/*              staff admin: fleet, organizations, view-as/assist, panel registry, audit log
 src/app/api/vnnox/callback   VNNOX screenshot/status callbacks (stub)
 src/lib/supabase/*           browser, server, proxy and service-role clients
 src/lib/vnnox/*              PlayerPlatform interface, mock, live transport, signing, rate limiter
+src/lib/schedule/resolve.ts  what plays when: one engine for the simulator, Plan ahead and the worker
+src/lib/content/data.ts      server loaders (screens, playlists, schedules) + queue a screen update
+src/components/panel-simulator.tsx   in-browser stand-in for an LED poster
+src/lib/publish/program.ts   builds a screen's program (default + next 14 days of windows)
+src/lib/publish/enqueue.ts   queues one program job per screen after a change
 src/lib/publish/worker.ts    drains publish_jobs through the player platform
 netlify/functions/publish-worker.mts   runs the worker every minute
+netlify/functions/refresh-programs.mts re-sends every screen's two-week plan nightly
 supabase/migrations          schema, RLS, functions, storage (versions match the live project)
 supabase/tests               RLS tests + stubs for running them on plain Postgres
 ```
@@ -80,7 +86,22 @@ logs every call. Endpoint request bodies are deliberately **not** guessed: each 
 its endpoint and throws `NotImplementedYetError` until we have API credentials and a test
 T/TU player on the bench (build step 1 in the spec). Until then `VNNOX_MODE=mock` runs everything in memory.
 
+## How content reaches a screen
+
+1. Uploads go straight from the browser to the private `media` bucket under `<org_id>/`.
+   Pictures are resized in the browser to the screen's exact pixels (fill, or fit over a
+   blurred backdrop); the MD5 NovaStar needs is computed there too.
+2. Playlists are saved in one transaction by `save_playlist()` (one audit entry per save).
+3. Schedules: weekly blocks, date ranges (optionally on certain weekdays and hours) and one
+   default playlist per screen. "Takes over" plans get priority 10. Ties go to one-time plans,
+   then plans aimed at the screen (not its group), then the newest.
+4. Every change queues a `program` job per screen. The worker builds the program at send time:
+   the default playlist as the base, plus each scheduled playlist with concrete, non-overlapping
+   windows for the next 14 days (Vistrel resolves priorities, so the player never has to). That
+   maps onto VNNOX `POST /v2/player/program/normal` once the endpoint body is confirmed.
+5. In `VNNOX_MODE=mock`, screens without a VNNOX player id use a mock player, so jobs succeed.
+
 ## Next build steps
 
-Uploads with auto-fit, playlists, schedules and the default playlist; team invitations from
-Settings; publishing through the queue; then the VNNOX bench test to map each endpoint.
+Team invitations from Settings; emergency messages; panel groups and mosaic; then the VNNOX
+bench test to map each endpoint.
