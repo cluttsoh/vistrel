@@ -17,7 +17,7 @@ export function LoginForm({ next, initialError }: { next: string; initialError?:
       {mode === "password" ? (
         <form action={pwAction} className="space-y-4">
           <input type="hidden" name="next" value={next} />
-          <Field label="Email" name="email" type="email" autoComplete="email" required />
+          <Field label="Email" name="email" type="email" autoComplete="email" required defaultValue={pwState.email} />
           <Field label="Password" name="password" type="password" autoComplete="current-password" required />
           <Button className="w-full" disabled={pwPending}>
             {pwPending ? "Signing in…" : "Sign in"}
@@ -28,7 +28,7 @@ export function LoginForm({ next, initialError }: { next: string; initialError?:
       ) : (
         <form action={linkAction} className="space-y-4">
           <input type="hidden" name="next" value={next} />
-          <Field label="Email" name="email" type="email" autoComplete="email" required />
+          <Field label="Email" name="email" type="email" autoComplete="email" required defaultValue={linkState.email} />
           <Button className="w-full" disabled={linkPending}>
             {linkPending ? "Sending…" : "Email me a sign-in link"}
           </Button>
