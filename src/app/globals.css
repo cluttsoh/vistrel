@@ -1,0 +1,43 @@
+@import "tailwindcss";
+
+/* Vistrel brand tokens (see /mnt/project-files/Vistrel_Brand_Pack/Brand_Board/AI_Brand_Reference.md) */
+@theme {
+  --color-midnight: #0a0f1a;
+  --color-midnight-2: #111827;
+  --color-midnight-3: #1a2233;
+  --color-line: #263046;
+  --color-cloud: #3b6bff;
+  --color-cloud-hover: #5580ff;
+  --color-cyan: #00c6ff;
+  --color-violet: #9b4dff;
+  --color-magenta: #ff3ec9;
+  --color-teal: #00dccb;
+  --color-silver: #e6e8ef;
+  --color-snow: #f5f7fa;
+  --color-muted: #9aa3b8;
+
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+  --font-display: var(--font-montserrat), var(--font-inter), ui-sans-serif, sans-serif;
+}
+
+html {
+  color-scheme: dark;
+}
+
+body {
+  background: var(--color-midnight);
+  color: var(--color-snow);
+}
+
+h1,
+h2,
+h3 {
+  font-family: var(--font-display);
+  letter-spacing: -0.01em;
+}
+
+/* Thin spectrum line used under headers, echoing the logo's cyan-to-magenta V. */
+.spectrum-rule {
+  height: 2px;
+  background: linear-gradient(90deg, #00c6ff, #3b6bff 40%, #9b4dff 70%, #ff3ec9);
+}

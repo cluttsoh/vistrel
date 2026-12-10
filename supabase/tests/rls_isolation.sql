@@ -1,0 +1,297 @@
+-- Tenant isolation tests for Vistrel Cloud.
+--
+-- Runs inside one transaction and rolls back, so it is safe on a scratch
+-- database. Any failed expectation raises an error and stops the script.
+--
+--   Plain Postgres (no Docker):  npm run db:test
+--   Local Supabase stack:        psql "$LOCAL_DB_URL" -v ON_ERROR_STOP=1 -f supabase/tests/rls_isolation.sql
+--
+-- Never run against production: it creates and deletes auth users.
+
+\set ON_ERROR_STOP on
+begin;
+-- Composite tenant foreign keys are deferred (so a whole tenant can be deleted);
+-- check them per statement here so violations surface on the offending line.
+set constraints all immediate;
+
+create schema _t;
+grant usage on schema _t to anon, authenticated, service_role;
+
+create function _t.expect_error(q text, expected_state text) returns void
+language plpgsql as $$
+declare got text; msg text;
+begin
+  begin
+    execute q;
+  exception when others then
+    got := sqlstate; msg := sqlerrm;
+  end;
+  if got is null then
+    raise exception 'FAIL: expected % but query succeeded: %', expected_state, q;
+  elsif got <> expected_state then
+    raise exception 'FAIL: expected % but got % (%): %', expected_state, got, msg, q;
+  end if;
+end $$;
+
+create function _t.expect_count(q text, expected bigint) returns void
+language plpgsql as $$
+declare c bigint;
+begin
+  execute format('select count(*) from (%s) s', q) into c;
+  if c <> expected then
+    raise exception 'FAIL: expected % rows, got %: %', expected, c, q;
+  end if;
+end $$;
+
+grant execute on all functions in schema _t to anon, authenticated, service_role;
+
+-- ---------------------------------------------------------------------------
+-- Seed (as superuser, RLS bypassed)
+-- ---------------------------------------------------------------------------
+insert into auth.users (id, email) values
+  ('00000000-0000-0000-0000-00000000000a', 'alice@alpha.test'),   -- Alpha owner
+  ('00000000-0000-0000-0000-00000000000b', 'bob@beta.test'),      -- Beta owner
+  ('00000000-0000-0000-0000-00000000000c', 'cara@alpha.test'),    -- Alpha contributor
+  ('00000000-0000-0000-0000-00000000000d', 'dan@alpha.test'),     -- Alpha admin
+  ('00000000-0000-0000-0000-00000000000e', 'nina@new.test'),      -- invited later
+  ('00000000-0000-0000-0000-0000000000f1', 'owner@vistrel.test'), -- platform owner
+  ('00000000-0000-0000-0000-0000000000f2', 'support@vistrel.test'),
+  ('00000000-0000-0000-0000-0000000000f3', 'installer@vistrel.test');
+
+insert into public.platform_staff (user_id, role) values
+  ('00000000-0000-0000-0000-0000000000f1', 'platform_owner'),
+  ('00000000-0000-0000-0000-0000000000f2', 'support'),
+  ('00000000-0000-0000-0000-0000000000f3', 'installer');
+
+insert into public.organizations (id, name, slug) values
+  ('a0000000-0000-0000-0000-000000000000', 'Alpha Church', 'alpha'),
+  ('b0000000-0000-0000-0000-000000000000', 'Beta Church', 'beta');
+
+insert into public.campuses (id, org_id, name) values
+  ('ac000000-0000-0000-0000-000000000000', 'a0000000-0000-0000-0000-000000000000', 'Main'),
+  ('bc000000-0000-0000-0000-000000000000', 'b0000000-0000-0000-0000-000000000000', 'Main');
+
+insert into public.memberships (org_id, user_id, role) values
+  ('a0000000-0000-0000-0000-000000000000', '00000000-0000-0000-0000-00000000000a', 'owner'),
+  ('a0000000-0000-0000-0000-000000000000', '00000000-0000-0000-0000-00000000000c', 'contributor'),
+  ('a0000000-0000-0000-0000-000000000000', '00000000-0000-0000-0000-00000000000d', 'admin'),
+  ('b0000000-0000-0000-0000-000000000000', '00000000-0000-0000-0000-00000000000b', 'owner');
+
+insert into public.panels (id, org_id, serial_number, friendly_name, width_px, height_px) values
+  ('a1000000-0000-0000-0000-000000000000', 'a0000000-0000-0000-0000-000000000000', 'TU-ALPHA-1', 'Lobby left', 640, 1920),
+  ('b1000000-0000-0000-0000-000000000000', 'b0000000-0000-0000-0000-000000000000', 'TU-BETA-1', 'Foyer', 640, 1920);
+insert into public.panel_vnnox (panel_id, player_id) values
+  ('a1000000-0000-0000-0000-000000000000', 'vnnox-player-a'),
+  ('b1000000-0000-0000-0000-000000000000', 'vnnox-player-b');
+
+insert into public.media (id, org_id, storage_path, kind, mime_type, uploaded_by) values
+  ('a2000000-0000-0000-0000-000000000000', 'a0000000-0000-0000-0000-000000000000',
+   'a0000000-0000-0000-0000-000000000000/welcome.png', 'image', 'image/png', '00000000-0000-0000-0000-00000000000a'),
+  ('b2000000-0000-0000-0000-000000000000', 'b0000000-0000-0000-0000-000000000000',
+   'b0000000-0000-0000-0000-000000000000/welcome.png', 'image', 'image/png', '00000000-0000-0000-0000-00000000000b');
+
+insert into public.playlists (id, org_id, name) values
+  ('a3000000-0000-0000-0000-000000000000', 'a0000000-0000-0000-0000-000000000000', 'Sunday'),
+  ('b3000000-0000-0000-0000-000000000000', 'b0000000-0000-0000-0000-000000000000', 'Sunday');
+
+insert into public.publish_jobs (org_id, panel_id, kind, payload) values
+  ('a0000000-0000-0000-0000-000000000000', 'a1000000-0000-0000-0000-000000000000', 'program', '{"secret":"player-id"}'),
+  ('b0000000-0000-0000-0000-000000000000', 'b1000000-0000-0000-0000-000000000000', 'program', '{"secret":"player-id"}');
+
+-- The profile trigger ran for every auth user.
+select _t.expect_count('select 1 from public.profiles', 8);
+
+-- ---------------------------------------------------------------------------
+-- Anonymous visitors get nothing
+-- ---------------------------------------------------------------------------
+set local role anon;
+select _t.expect_error('select * from public.organizations', '42501');
+select _t.expect_error('select * from public.panels', '42501');
+select _t.expect_error('select public.accept_pending_invitations()', '42501');
+reset role;
+
+-- ---------------------------------------------------------------------------
+-- Alice (Alpha owner) sees only Alpha
+-- ---------------------------------------------------------------------------
+set local role authenticated;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000a', true);
+
+select _t.expect_count('select 1 from public.organizations', 1);
+select _t.expect_count($q$select 1 from public.organizations where slug = 'beta'$q$, 0);
+select _t.expect_count('select 1 from public.panels', 1);
+select _t.expect_count('select 1 from public.media', 1);
+select _t.expect_count('select 1 from public.playlists', 1);
+select _t.expect_count('select 1 from public.campuses', 1);
+select _t.expect_count('select 1 from public.memberships', 3);
+select _t.expect_count($q$select 1 from public.profiles where email = 'bob@beta.test'$q$, 0);
+select _t.expect_count('select id, status from public.publish_jobs', 1);
+
+-- VNNOX internals are off limits.
+select _t.expect_error('select * from public.panel_vnnox', '42501');
+select _t.expect_error('select * from public.organization_vnnox', '42501');
+select _t.expect_error('select * from public.vnnox_call_log', '42501');
+select _t.expect_error('select payload from public.publish_jobs', '42501');
+select _t.expect_error('select * from public.claim_publish_jobs(1)', '42501');
+
+-- Cannot write into Beta.
+select _t.expect_error($q$
+  insert into public.media (org_id, storage_path, kind, mime_type, uploaded_by)
+  values ('b0000000-0000-0000-0000-000000000000', 'b0000000-0000-0000-0000-000000000000/x.png',
+          'image', 'image/png', '00000000-0000-0000-0000-00000000000a')$q$, '42501');
+select _t.expect_error($q$
+  insert into public.playlists (org_id, name) values ('b0000000-0000-0000-0000-000000000000', 'hijack')$q$, '42501');
+
+-- Cannot put Beta's media into an Alpha playlist (composite foreign key).
+select _t.expect_error($q$
+  insert into public.playlist_items (playlist_id, org_id, position, media_id)
+  values ('a3000000-0000-0000-0000-000000000000', 'a0000000-0000-0000-0000-000000000000', 0,
+          'b2000000-0000-0000-0000-000000000000')$q$, '23503');
+
+-- Cannot schedule onto Beta's panel.
+select _t.expect_error($q$
+  insert into public.schedules (org_id, playlist_id, panel_id, kind)
+  values ('a0000000-0000-0000-0000-000000000000', 'a3000000-0000-0000-0000-000000000000',
+          'b1000000-0000-0000-0000-000000000000', 'default')$q$, '23503');
+
+-- Can store media only under its own folder.
+select _t.expect_error($q$
+  insert into public.media (org_id, storage_path, kind, mime_type, uploaded_by)
+  values ('a0000000-0000-0000-0000-000000000000', 'b0000000-0000-0000-0000-000000000000/x.png',
+          'image', 'image/png', '00000000-0000-0000-0000-00000000000a')$q$, '23514');
+
+-- Normal work inside Alpha succeeds.
+insert into public.playlist_items (playlist_id, org_id, position, media_id)
+values ('a3000000-0000-0000-0000-000000000000', 'a0000000-0000-0000-0000-000000000000', 0,
+        'a2000000-0000-0000-0000-000000000000');
+insert into public.schedules (org_id, playlist_id, panel_id, kind)
+values ('a0000000-0000-0000-0000-000000000000', 'a3000000-0000-0000-0000-000000000000',
+        'a1000000-0000-0000-0000-000000000000', 'default');
+
+-- Rename own panel; cannot rename Beta's (no rows visible) or reassign a panel.
+update public.panels set friendly_name = 'Lobby L' where id = 'a1000000-0000-0000-0000-000000000000';
+select _t.expect_count($q$select 1 from public.panels where friendly_name = 'Lobby L'$q$, 1);
+update public.panels set friendly_name = 'pwned' where id = 'b1000000-0000-0000-0000-000000000000';
+select _t.expect_error($q$
+  update public.panels set org_id = 'b0000000-0000-0000-0000-000000000000'
+  where id = 'a1000000-0000-0000-0000-000000000000'$q$, '42501');
+select _t.expect_error($q$update public.organizations set status = 'active'$q$, '42501');
+
+-- Storage: own folder yes, Beta's folder no.
+insert into storage.objects (bucket_id, name) values ('media', 'a0000000-0000-0000-0000-000000000000/new.png');
+select _t.expect_error($q$
+  insert into storage.objects (bucket_id, name) values ('media', 'b0000000-0000-0000-0000-000000000000/new.png')$q$,
+  '42501');
+select _t.expect_error($q$
+  insert into storage.objects (bucket_id, name) values ('media', 'not-a-uuid/new.png')$q$, '42501');
+
+-- Staff RPCs are refused.
+select _t.expect_error($q$select public.admin_create_organization('X', 'x', 'x@x.test')$q$, '42501');
+select _t.expect_error($q$select public.start_support_session('b0000000-0000-0000-0000-000000000000')$q$, '42501');
+reset role;
+
+-- Bob's view from Beta: none of Alice's changes are visible, and his panel kept its name.
+set local role authenticated;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', true);
+select _t.expect_count('select 1 from public.panels', 1);
+select _t.expect_count($q$select 1 from public.panels where friendly_name = 'Foyer'$q$, 1);
+select _t.expect_count('select 1 from public.schedules', 0);
+select _t.expect_count($q$select 1 from public.audit_log where org_id <> 'b0000000-0000-0000-0000-000000000000'$q$, 0);
+reset role;
+
+-- ---------------------------------------------------------------------------
+-- Roles inside a tenant
+-- ---------------------------------------------------------------------------
+set local role authenticated;
+-- Cara, contributor: can upload her own media, cannot build playlists.
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', true);
+insert into public.media (org_id, storage_path, kind, mime_type, uploaded_by)
+values ('a0000000-0000-0000-0000-000000000000', 'a0000000-0000-0000-0000-000000000000/cara.png',
+        'image', 'image/png', '00000000-0000-0000-0000-00000000000c');
+select _t.expect_error($q$
+  insert into public.playlists (org_id, name) values ('a0000000-0000-0000-0000-000000000000', 'mine')$q$, '42501');
+select _t.expect_count('select 1 from public.audit_log', 0); -- contributors don't see the audit log
+
+-- Dan, admin: can add editors, cannot promote anyone to owner.
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000d', true);
+select _t.expect_error($q$
+  update public.memberships set role = 'owner' where user_id = '00000000-0000-0000-0000-00000000000c'$q$, '42501');
+insert into public.invitations (org_id, email, role)
+values ('a0000000-0000-0000-0000-000000000000', 'nina@new.test', 'editor');
+select _t.expect_error($q$
+  insert into public.invitations (org_id, email, role)
+  values ('a0000000-0000-0000-0000-000000000000', 'boss@new.test', 'owner')$q$, '42501');
+
+-- Nina accepts her invitation and lands in Alpha as an editor.
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000e', true);
+select _t.expect_count('select 1 from public.organizations', 0);
+select _t.expect_count('select * from public.accept_pending_invitations()', 1);
+select _t.expect_count($q$select 1 from public.memberships where role = 'editor'$q$, 1);
+select _t.expect_count('select 1 from public.organizations', 1);
+reset role;
+
+-- ---------------------------------------------------------------------------
+-- Staff
+-- ---------------------------------------------------------------------------
+set local role authenticated;
+
+-- Installer: sees the panel registry, not tenant content.
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000f3', true);
+select _t.expect_count('select 1 from public.panels', 2);
+select _t.expect_count('select 1 from public.media', 0);
+select * from public.admin_register_panels(array['tu-new-1', 'tu-new-2']);
+select _t.expect_count('select 1 from public.panels where org_id is null', 2);
+select _t.expect_error($q$
+  select public.admin_set_organization_status('a0000000-0000-0000-0000-000000000000', 'suspended', 'x')$q$, '42501');
+
+-- Support: reads every tenant, but changes need an assist session.
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000f2', true);
+select _t.expect_count('select 1 from public.organizations', 2);
+select _t.expect_count('select 1 from public.media', 3);
+select _t.expect_error('select * from public.panel_vnnox', '42501');
+select _t.expect_error($q$
+  insert into public.playlists (org_id, name) values ('b0000000-0000-0000-0000-000000000000', 'help')$q$, '42501');
+select _t.expect_error($q$
+  select public.start_support_session('b0000000-0000-0000-0000-000000000000', 'assist', '')$q$, '23514');
+select public.start_support_session('b0000000-0000-0000-0000-000000000000', 'assist', 'Ticket 42: fix Sunday playlist');
+insert into public.playlists (org_id, name) values ('b0000000-0000-0000-0000-000000000000', 'help');
+select _t.expect_count($q$
+  select 1 from public.audit_log
+  where org_id = 'b0000000-0000-0000-0000-000000000000' and entity_type = 'playlists'
+    and actor_is_staff and support_session_id is not null$q$, 1);
+select public.end_support_session('b0000000-0000-0000-0000-000000000000');
+select _t.expect_error($q$
+  insert into public.playlists (org_id, name) values ('b0000000-0000-0000-0000-000000000000', 'again')$q$, '42501');
+
+-- Support suspends Alpha.
+select public.admin_set_organization_status('a0000000-0000-0000-0000-000000000000', 'suspended', 'Requested by church');
+select _t.expect_error($q$
+  select public.admin_set_organization_status('a0000000-0000-0000-0000-000000000000', 'disconnected', 'x')$q$, '42501');
+
+-- Alice is locked out while suspended.
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000a', true);
+select _t.expect_count('select 1 from public.organizations', 0);
+select _t.expect_count('select 1 from public.panels', 0);
+select _t.expect_error($q$
+  insert into public.playlists (org_id, name) values ('a0000000-0000-0000-0000-000000000000', 'x')$q$, '42501');
+
+-- Bob (Beta owner) can see the support session and the audited change.
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', true);
+select _t.expect_count('select 1 from public.support_sessions', 1);
+select _t.expect_count($q$select 1 from public.audit_log where actor_is_staff$q$, 3); -- session start, the change, session end
+
+-- Platform owner moves Beta's panel to Alpha; Beta's references to it go away.
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000f1', true);
+select public.admin_assign_panel('b1000000-0000-0000-0000-000000000000', 'a0000000-0000-0000-0000-000000000000');
+select _t.expect_count($q$
+  select 1 from public.panels where id = 'b1000000-0000-0000-0000-000000000000'
+    and org_id = 'a0000000-0000-0000-0000-000000000000' and friendly_name is null$q$, 1);
+reset role;
+
+-- Service role can claim queued jobs.
+set local role service_role;
+select _t.expect_count('select * from public.claim_publish_jobs(10)', 2);
+select _t.expect_count('select * from public.claim_publish_jobs(10)', 0);
+reset role;
+
+\echo 'All tenant isolation tests passed.'
+rollback;
