@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { Button, Card, PageHeader, StatusDot } from "@/components/ui";
 import { loadOrg } from "@/lib/tenant";
 import { renamePanel } from "./actions";
@@ -43,7 +44,12 @@ export default async function PanelsPage(props: PageProps<"/o/[slug]/panels">) {
                   {p.firmware_version ? ` · Firmware ${p.firmware_version}` : ""}
                 </p>
               </div>
-              <StatusDot status={p.status as "online" | "offline" | "unknown"} />
+              <div className="flex flex-col items-end gap-2">
+                <StatusDot status={p.status as "online" | "offline" | "unknown"} />
+                <Link href={`/o/${slug}/panels/${p.id}`} className="text-sm text-cloud hover:underline">
+                  Preview
+                </Link>
+              </div>
             </div>
           </Card>
         ))}

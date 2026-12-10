@@ -199,6 +199,39 @@ select _t.expect_count($q$select 1 from public.audit_log where org_id <> 'b00000
 reset role;
 
 -- ---------------------------------------------------------------------------
+-- Playlists and scheduling
+-- ---------------------------------------------------------------------------
+set local role authenticated;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000a', true);
+-- Alice saves Alpha's playlist in one go: two slides, in order.
+select _t.expect_count($q$
+  select public.save_playlist('a3000000-0000-0000-0000-000000000000', 'Sunday morning',
+    '[{"media_id":"a2000000-0000-0000-0000-000000000000","duration_seconds":8},
+      {"media_id":"a2000000-0000-0000-0000-000000000000","duration_seconds":12,"transition":"cut"}]')
+  where true$q$, 1);
+select _t.expect_count($q$
+  select 1 from public.playlist_items where playlist_id = 'a3000000-0000-0000-0000-000000000000'
+    and ((position = 0 and duration_seconds = 8) or (position = 1 and transition = 'cut'))$q$, 2);
+select _t.expect_count($q$select 1 from public.playlists where name = 'Sunday morning'$q$, 1);
+select _t.expect_count($q$select 1 from public.audit_log where action = 'playlist.saved'$q$, 1);
+-- Not Beta's playlist, and not Beta's media.
+select _t.expect_error($q$
+  select public.save_playlist('b3000000-0000-0000-0000-000000000000', 'x', '[]')$q$, '42501');
+select _t.expect_error($q$
+  select public.save_playlist('a3000000-0000-0000-0000-000000000000', null,
+    '[{"media_id":"b2000000-0000-0000-0000-000000000000"}]')$q$, '23503');
+-- One default playlist per screen.
+select _t.expect_error($q$
+  insert into public.schedules (org_id, playlist_id, panel_id, kind)
+  values ('a0000000-0000-0000-0000-000000000000', 'a3000000-0000-0000-0000-000000000000',
+          'a1000000-0000-0000-0000-000000000000', 'default')$q$, '23505');
+-- Contributors cannot rearrange playlists.
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', true);
+select _t.expect_error($q$
+  select public.save_playlist('a3000000-0000-0000-0000-000000000000', 'x', '[]')$q$, '42501');
+reset role;
+
+-- ---------------------------------------------------------------------------
 -- Roles inside a tenant
 -- ---------------------------------------------------------------------------
 set local role authenticated;

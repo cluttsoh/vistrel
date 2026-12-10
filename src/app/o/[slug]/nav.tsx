@@ -7,6 +7,7 @@ const items = [
   { href: "", label: "Home" },
   { href: "/panels", label: "Screens" },
   { href: "/library", label: "Library" },
+  { href: "/playlists", label: "Playlists" },
   { href: "/schedule", label: "Plan ahead" },
   { href: "/settings", label: "Settings" },
 ];

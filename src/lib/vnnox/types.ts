@@ -33,14 +33,35 @@ export interface ProgramWindow {
   endTime?: string;
 }
 
+/** A playlist that plays only inside its windows, ahead of the base slides. */
+export interface ScheduledProgram {
+  name: string;
+  slides: ProgramSlide[];
+  /**
+   * Concrete, non-overlapping windows (each a single date with start and end
+   * time; endTime "24:00" means midnight at the end of that day). Vistrel
+   * resolves priorities before publishing, so the player never has to.
+   */
+  windows: ProgramWindow[];
+}
+
 export interface PublishProgramInput {
   playerIds: PlayerId[];
   name: string;
   widthPx: number;
   heightPx: number;
+  /** The base program: plays whenever no scheduled program is in its window. */
   slides: ProgramSlide[];
   /** Omit to play until replaced. */
   windows?: ProgramWindow[];
+  /**
+   * Scheduled programs for the coming days (maps to extra pages with their own
+   * schedule in VNNOX POST /v2/player/program/normal). Republished daily so the
+   * horizon keeps moving forward.
+   */
+  scheduled?: ScheduledProgram[];
+  /** Last date (YYYY-MM-DD, panel time zone) the scheduled windows cover. */
+  plannedThrough?: string;
 }
 
 export interface EmergencyInput {
