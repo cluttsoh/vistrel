@@ -1,29 +1,39 @@
 import Link from "next/link";
-import { ButtonLink, Card, PageHeader } from "@/components/ui";
+import { ApprovalBadge, CampusTag } from "@/components/approval";
+import { ButtonLink, Card, Notice, PageHeader } from "@/components/ui";
+import { campusName, usableAt } from "@/lib/access";
 import { loadScreens, signPaths, DEFAULT_SIZE } from "@/lib/content/data";
 import { loadOrg } from "@/lib/tenant";
-import { deleteMedia, renameMedia } from "./actions";
+import { deleteMedia, renameMedia, setMediaPlace } from "./actions";
+import { reviewMedia } from "../approvals/actions";
 import { ConfirmButton } from "@/components/confirm-button";
 import { Uploader, type SizeOption } from "./uploader";
 
 export default async function LibraryPage(props: PageProps<"/o/[slug]/library">) {
   const { slug } = await props.params;
-  const { supabase, org, userId, canEdit, canUpload } = await loadOrg(slug);
+  const search = await props.searchParams;
+  const param = (k: string) => (typeof search[k] === "string" ? (search[k] as string) : "");
+  const { supabase, org, userId, canUpload, canPublish, campuses, homeCampusId, uploadPlaces, publishPlaces, needsApproval } =
+    await loadOrg(slug);
 
-  const COLUMNS = "id, title, kind, storage_path, width_px, height_px, duration_ms, bytes, uploaded_by, created_at";
+  const COLUMNS = "id, title, kind, storage_path, width_px, height_px, duration_ms, bytes, uploaded_by, created_at, campus_id, shared_across_campuses";
+  type Row = {
+    id: string; title: string | null; kind: string; storage_path: string; width_px: number | null; height_px: number | null;
+    duration_ms: number | null; bytes: number | null; uploaded_by: string | null; created_at: string;
+    campus_id: string | null; shared_across_campuses: boolean; design_id: string | null;
+    approval_status: string; review_note: string | null;
+  };
+  const read = (cols: string) => supabase.from("media").select(cols).eq("org_id", org.id).order("created_at", { ascending: false });
   const [{ data: media }, screens, { data: usage }] = await Promise.all([
-    supabase
-      .from("media")
-      .select(`${COLUMNS}, design_id`)
-      .eq("org_id", org.id)
-      .order("created_at", { ascending: false })
-      .then(async (res) =>
-        // Until the designs migration is applied, read the library without design links.
-        res.error
-          ? await supabase.from("media").select(COLUMNS).eq("org_id", org.id).order("created_at", { ascending: false })
-              .then((r) => ({ ...r, data: (r.data ?? []).map((m) => ({ ...m, design_id: null as string | null })) }))
-          : res,
-      ),
+    read(`${COLUMNS}, design_id, approval_status, review_note`).then(async (res) => {
+      if (!res.error) return { data: (res.data ?? []) as unknown as Row[] };
+      // Until the approvals (or designs) update is applied, read what exists.
+      const older = await read(`${COLUMNS}, design_id`);
+      const base = older.error ? await read(COLUMNS) : older;
+      return {
+        data: ((base.data ?? []) as unknown as Row[]).map((m) => ({ ...m, design_id: m.design_id ?? null, approval_status: "approved", review_note: null })),
+      };
+    }),
     loadScreens(supabase, org.id),
     supabase.from("playlist_items").select("media_id").eq("org_id", org.id),
   ]);
@@ -42,6 +52,25 @@ export default async function LibraryPage(props: PageProps<"/o/[slug]/library">)
     sizes.push({ label: `Portrait poster (${DEFAULT_SIZE.widthPx}×${DEFAULT_SIZE.heightPx})`, ...DEFAULT_SIZE });
   }
 
+  // Multisite: filter by campus. "mine" = shared library plus your own campus.
+  const hasCampuses = campuses.length > 0;
+  const filter = param("campus") || (hasCampuses && homeCampusId ? "mine" : "all");
+  const shown = (media ?? []).filter((m) => {
+    if (filter === "all") return true;
+    if (filter === "mine") return usableAt(m.campus_id, m.shared_across_campuses, homeCampusId);
+    if (filter === "shared") return m.campus_id === null || m.shared_across_campuses;
+    if (filter === "waiting") return m.approval_status !== "approved";
+    return m.campus_id === filter;
+  });
+  const waiting = (media ?? []).filter((m) => m.approval_status === "pending").length;
+  const tabs = [
+    ...(hasCampuses && homeCampusId ? [{ key: "mine", label: `${campusName(campuses, homeCampusId)} + shared` }] : []),
+    { key: "all", label: "Everything" },
+    ...(hasCampuses ? [{ key: "shared", label: "Shared library" }, ...campuses.map((c) => ({ key: c.id, label: c.name }))] : []),
+    ...(waiting > 0 ? [{ key: "waiting", label: `Waiting (${waiting})` }] : []),
+  ];
+  const placeLabel = (id: string | null) => campusName(campuses, id);
+
   return (
     <>
       <PageHeader
@@ -57,20 +86,47 @@ export default async function LibraryPage(props: PageProps<"/o/[slug]/library">)
 
       {canUpload && (
         <Card className="mb-6">
-          <Uploader slug={slug} orgId={org.id} sizes={sizes} />
+          <Uploader
+            slug={slug}
+            orgId={org.id}
+            sizes={sizes}
+            places={hasCampuses ? uploadPlaces.map((id) => ({ id, label: placeLabel(id) })) : []}
+            defaultPlace={homeCampusId}
+            needsApproval={needsApproval}
+          />
         </Card>
       )}
 
-      {(media ?? []).length === 0 ? (
+      {param("error") && <div className="mb-4"><Notice tone="error">{param("error")}</Notice></div>}
+      {param("notice") && <div className="mb-4"><Notice>{param("notice")}</Notice></div>}
+
+      {tabs.length > 1 && (
+        <nav aria-label="Filter" className="mb-4 flex flex-wrap gap-2">
+          {tabs.map((t) => (
+            <Link
+              key={t.key}
+              href={`/o/${slug}/library?campus=${t.key}`}
+              className={`min-h-9 content-center rounded-full border px-3 text-sm ${
+                filter === t.key ? "border-cloud bg-cloud/10 text-snow" : "border-line text-muted hover:text-snow"
+              }`}
+            >
+              {t.label}
+            </Link>
+          ))}
+        </nav>
+      )}
+
+      {shown.length === 0 ? (
         <Card>
           <p className="text-silver">No graphics yet.</p>
           <p className="mt-1 text-sm text-muted">Upload a welcome slide, directions or this week&apos;s announcements to get started.</p>
         </Card>
       ) : (
         <ul className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4">
-          {(media ?? []).map((m) => {
+          {shown.map((m) => {
             const url = urls.get(m.storage_path);
-            const canChange = canEdit || m.uploaded_by === userId;
+            const mayPublish = canPublish(m.campus_id);
+            const canChange = mayPublish || m.uploaded_by === userId;
             const count = uses.get(m.id) ?? 0;
             return (
               <li key={m.id}>
@@ -84,6 +140,9 @@ export default async function LibraryPage(props: PageProps<"/o/[slug]/library">)
                     ) : (
                       <span className="text-xs text-muted">File missing</span>
                     )}
+                    <span className="absolute bottom-2 left-2">
+                      <ApprovalBadge status={m.approval_status} note={m.review_note} />
+                    </span>
                     {m.kind === "video" && (
                       <span className="absolute left-2 top-2 rounded bg-black/70 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide">
                         Video{m.duration_ms ? ` · ${Math.round(m.duration_ms / 1000)}s` : ""}
@@ -112,6 +171,45 @@ export default async function LibraryPage(props: PageProps<"/o/[slug]/library">)
                       {m.bytes ? ` · ${(m.bytes / 1024 / 1024).toFixed(1)} MB` : ""}
                       {count > 0 ? ` · in ${count} playlist slide${count === 1 ? "" : "s"}` : ""}
                     </p>
+                    {hasCampuses && <CampusTag label={placeLabel(m.campus_id)} shared={m.shared_across_campuses} />}
+                    {m.approval_status === "rejected" && m.review_note && (
+                      <p className="text-xs text-red-300">Editor&apos;s note: {m.review_note}</p>
+                    )}
+                    {m.approval_status === "pending" && mayPublish && (
+                      <form action={reviewMedia} className="flex gap-2">
+                        <input type="hidden" name="slug" value={slug} />
+                        <input type="hidden" name="id" value={m.id} />
+                        <input type="hidden" name="return" value={`/o/${slug}/library`} />
+                        <button name="decision" value="approve" className="min-h-9 rounded-md bg-cloud px-3 text-xs font-semibold text-midnight">
+                          Approve
+                        </button>
+                        <Link href={`/o/${slug}/approvals`} className="min-h-9 content-center text-xs text-muted hover:text-snow">
+                          Review…
+                        </Link>
+                      </form>
+                    )}
+                    {hasCampuses && mayPublish && (
+                      <details className="text-xs">
+                        <summary className="min-h-9 cursor-pointer content-center text-muted hover:text-snow">Campus</summary>
+                        <form action={setMediaPlace} className="mt-2 space-y-2">
+                          <input type="hidden" name="slug" value={slug} />
+                          <input type="hidden" name="id" value={m.id} />
+                          <select
+                            name="campus_id"
+                            defaultValue={m.campus_id ?? ""}
+                            aria-label="Belongs to"
+                            className="min-h-9 w-full rounded-md border border-line bg-midnight px-2"
+                          >
+                            {publishPlaces.map((id) => <option key={id ?? "shared"} value={id ?? ""}>{placeLabel(id)}</option>)}
+                          </select>
+                          <label className="flex items-center gap-2">
+                            <input type="checkbox" name="shared" defaultChecked={m.shared_across_campuses} />
+                            Every campus may use it
+                          </label>
+                          <button className="min-h-9 rounded-md border border-line px-3 hover:border-cloud">Save</button>
+                        </form>
+                      </details>
+                    )}
                     {m.design_id && (
                       <Link href={`/o/${slug}/create/${m.design_id}`} className="block min-h-9 content-center text-xs font-medium text-cloud hover:underline">
                         Edit design

@@ -2,9 +2,10 @@ import "server-only";
 
 import { notFound } from "next/navigation";
 import { requireUser } from "@/lib/auth";
+import { bestRole, canPublishAt, homeCampus, placesFor, type Access, type Campus, type OrgRole } from "@/lib/access";
 
 export type OrgKind = "church" | "school" | "business" | "other";
-export type OrgRole = "owner" | "admin" | "editor" | "contributor";
+export type { OrgRole } from "@/lib/access";
 
 export interface Organization {
   id: string;
@@ -44,8 +45,8 @@ export async function loadOrg(slug: string) {
     .maybeSingle<Organization>();
   if (!org) notFound();
 
-  const [{ data: memberships }, { data: session }] = await Promise.all([
-    supabase.from("memberships").select("role").eq("org_id", org.id).eq("user_id", userId),
+  const [{ data: memberships }, { data: session }, { data: campusRows }] = await Promise.all([
+    supabase.from("memberships").select("role, campus_id").eq("org_id", org.id).eq("user_id", userId),
     supabase
       .from("support_sessions")
       .select("id, mode, reason, expires_at")
@@ -56,17 +57,42 @@ export async function loadOrg(slug: string) {
       .order("started_at", { ascending: false })
       .limit(1)
       .maybeSingle(),
+    supabase.from("campuses").select("id, name").eq("org_id", org.id).order("name"),
   ]);
 
-  const rank: OrgRole[] = ["owner", "admin", "editor", "contributor"];
-  const roles = (memberships ?? []).map((m) => m.role as OrgRole);
-  const role = rank.find((r) => roles.includes(r)) ?? null;
+  const access: Access[] = (memberships ?? []).map((m) => ({ role: m.role as OrgRole, campusId: (m.campus_id as string | null) ?? null }));
+  const campuses: Campus[] = (campusRows ?? []).map((c) => ({ id: c.id as string, name: c.name as string }));
+  const role = bestRole(access.map((a) => a.role));
 
   const supportMode = (session?.mode as "view" | "assist" | undefined) ?? (role ? null : "view");
-  const canManage = role === "owner" || role === "admin" || supportMode === "assist";
-  // Playlists and schedules: editors and up. Uploads: every member.
+  const assist = supportMode === "assist";
+  const canManage = role === "owner" || role === "admin" || assist;
+  // Playlists and schedules: editors and up (somewhere). Uploads: every member.
+  // Campus limits are checked per item with canPublishAt / the database.
   const canEdit = canManage || role === "editor";
   const canUpload = canEdit || role === "contributor";
+  /** Publishes directly (and approves others' work) at this campus; null = shared library. */
+  const canPublish = (campusId: string | null) => canPublishAt(access, campusId, assist);
+  /** Contributors: they suggest changes, which an editor approves. */
+  const needsApproval = !canEdit && canUpload;
 
-  return { supabase, userId, org, role, supportMode, canManage, canEdit, canUpload, words: vocabulary(org.kind) };
+  return {
+    supabase,
+    userId,
+    org,
+    role,
+    supportMode,
+    canManage,
+    canEdit,
+    canUpload,
+    canPublish,
+    needsApproval,
+    access,
+    campuses,
+    homeCampusId: homeCampus(access),
+    /** Where the caller can add content (null = shared library). */
+    uploadPlaces: placesFor(access, campuses, { assist }),
+    publishPlaces: placesFor(access, campuses, { publish: true, assist }),
+    words: vocabulary(org.kind),
+  };
 }

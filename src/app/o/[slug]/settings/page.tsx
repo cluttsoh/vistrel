@@ -8,20 +8,21 @@ import { cancelInvitation, inviteTeammate, removeTeammate, setAlertEmail, setTea
 const roleHelp: Record<string, string> = {
   owner: "Owner: everything, including people",
   admin: "Admin: screens, schedules and editors",
-  editor: "Editor: make and schedule graphics",
-  contributor: "Contributor: upload pictures and videos",
+  editor: "Editor: make, schedule and approve graphics",
+  contributor: "Contributor: suggest graphics and playlist changes; an editor approves them",
 };
 
 export default async function SettingsPage(props: PageProps<"/o/[slug]/settings">) {
   const { slug } = await props.params;
   const { error, notice } = await props.searchParams;
-  const { supabase, org, role, words, canManage, supportMode, userId } = await loadOrg(slug);
+  const { supabase, org, role, words, canManage, supportMode, userId, campuses } = await loadOrg(slug);
+  const campusLabel = (id: string | null) => (id ? (campuses.find((c) => c.id === id)?.name ?? "A campus") : `Every ${words.site}`);
 
   const [{ data: members }, { data: invites }, prefsRes] = await Promise.all([
-    supabase.from("memberships").select("id, role, user_id, profiles(email, full_name)").eq("org_id", org.id).order("role"),
+    supabase.from("memberships").select("id, role, user_id, campus_id, profiles(email, full_name)").eq("org_id", org.id).order("role"),
     canManage
-      ? supabase.from("invitations").select("id, email, role").eq("org_id", org.id).is("accepted_at", null).order("created_at")
-      : Promise.resolve({ data: [] as { id: string; email: string; role: string }[] }),
+      ? supabase.from("invitations").select("id, email, role, campus_id").eq("org_id", org.id).is("accepted_at", null).order("created_at")
+      : Promise.resolve({ data: [] as { id: string; email: string; role: string; campus_id: string | null }[] }),
     supabase.from("alert_preferences").select("user_id, email_offline").eq("org_id", org.id),
   ]);
   // No row = the default: owners and admins get alert emails, others don't.
@@ -68,7 +69,12 @@ export default async function SettingsPage(props: PageProps<"/o/[slug]/settings"
                       {p?.full_name ?? p?.email}{m.user_id === userId ? " (you)" : ""}
                       {p?.full_name && <span className="block text-xs text-muted">{p.email}</span>}
                     </span>
-                    {!editable && <span className="capitalize text-muted">{m.role}</span>}
+                    {!editable && (
+                      <span className="text-right capitalize text-muted">
+                        {m.role}
+                        {campuses.length > 0 && <span className="block text-xs normal-case">{campusLabel(m.campus_id as string | null)}</span>}
+                      </span>
+                    )}
                   </div>
                   {editable && (
                     <div className="flex flex-wrap items-center gap-3">
@@ -78,6 +84,17 @@ export default async function SettingsPage(props: PageProps<"/o/[slug]/settings"
                         <select name="role" defaultValue={m.role} className="min-h-9 rounded-lg border border-line bg-midnight px-2 text-sm capitalize">
                           {assignable.map((r) => <option key={r} value={r}>{r}</option>)}
                         </select>
+                        {campuses.length > 0 && (
+                          <select
+                            name="campus_id"
+                            defaultValue={(m.campus_id as string | null) ?? ""}
+                            aria-label={words.Site}
+                            className="min-h-9 rounded-lg border border-line bg-midnight px-2 text-sm"
+                          >
+                            <option value="">{campusLabel(null)}</option>
+                            {campuses.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                          </select>
+                        )}
                         <Button variant="secondary" className="min-h-9">Save</Button>
                       </form>
                       <form action={removeTeammate}>
@@ -92,7 +109,7 @@ export default async function SettingsPage(props: PageProps<"/o/[slug]/settings"
             })}
             {(invites ?? []).map((i) => (
               <li key={i.id} className="flex items-center justify-between gap-2 py-3 text-muted">
-                <span>{i.email} <span className="text-xs">(invited, {i.role})</span></span>
+                <span>{i.email} <span className="text-xs">(invited, {i.role}{campuses.length > 0 ? `, ${campusLabel(i.campus_id ?? null)}` : ""})</span></span>
                 {assignable.includes(i.role) && (
                   <form action={cancelInvitation}>
                     <input type="hidden" name="slug" value={slug} />
@@ -110,6 +127,12 @@ export default async function SettingsPage(props: PageProps<"/o/[slug]/settings"
               <Select label="Role" name="role" defaultValue="editor">
                 {assignable.map((r) => <option key={r} value={r}>{roleHelp[r]}</option>)}
               </Select>
+              {campuses.length > 0 && (
+                <Select label={words.Site} name="campus_id" defaultValue="">
+                  <option value="">{campusLabel(null)} (works everywhere)</option>
+                  {campuses.map((c) => <option key={c.id} value={c.id}>{c.name} only</option>)}
+                </Select>
+              )}
               <Button className="w-full">Send invitation</Button>
             </form>
           )}

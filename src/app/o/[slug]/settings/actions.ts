@@ -14,8 +14,10 @@ function back(slug: string, kind: "error" | "notice", message: string): never {
 
 export async function inviteTeammate(formData: FormData) {
   const slug = String(formData.get("slug"));
-  const { supabase, org, userId, canManage } = await loadOrg(slug);
+  const { supabase, org, userId, canManage, campuses } = await loadOrg(slug);
   if (!canManage) back(slug, "error", "Only owners and admins can invite people.");
+  const rawCampus = String(formData.get("campus_id") ?? "");
+  const campusId = campuses.some((c) => c.id === rawCampus) ? rawCampus : null;
   const role = String(formData.get("role"));
   if (!isOrgRole(role)) back(slug, "error", "Pick a role.");
   let email: string;
@@ -28,8 +30,8 @@ export async function inviteTeammate(formData: FormData) {
   const { data: open } = await supabase.from("invitations").select("id").eq("org_id", org.id).eq("email", email).is("accepted_at", null).maybeSingle();
   const expires = new Date(Date.now() + 14 * 86_400_000).toISOString();
   const { error } = open
-    ? await supabase.from("invitations").update({ role, expires_at: expires }).eq("id", open.id)
-    : await supabase.from("invitations").insert({ org_id: org.id, email, role, invited_by: userId });
+    ? await supabase.from("invitations").update({ role, campus_id: campusId, expires_at: expires }).eq("id", open.id)
+    : await supabase.from("invitations").insert({ org_id: org.id, email, role, campus_id: campusId, invited_by: userId });
   if (error) {
     back(slug, "error", error.code === "42501" ? "Admins can invite editors and contributors. Ask an owner to add owners and admins." : error.message);
   }
@@ -62,14 +64,18 @@ async function wouldLeaveNoOwner(supabase: Awaited<ReturnType<typeof loadOrg>>["
 
 export async function setTeammateRole(formData: FormData) {
   const slug = String(formData.get("slug"));
-  const { supabase, org } = await loadOrg(slug);
+  const { supabase, org, campuses } = await loadOrg(slug);
   const id = String(formData.get("id"));
   const role = String(formData.get("role"));
+  const rawCampus = formData.get("campus_id");
+  // Only sent when the church has campuses; "" = every campus.
+  const campusPatch = rawCampus === null ? {} : { campus_id: campuses.some((c) => c.id === rawCampus) ? String(rawCampus) : null };
   if (!isOrgRole(role)) back(slug, "error", "Pick a role.");
   if (role !== "owner" && (await wouldLeaveNoOwner(supabase, org.id, id))) {
     back(slug, "error", `${org.name} needs at least one owner. Make someone else owner first.`);
   }
-  const { data, error } = await supabase.from("memberships").update({ role }).eq("id", id).eq("org_id", org.id).select("id");
+  const { data, error } = await supabase.from("memberships").update({ role, ...campusPatch }).eq("id", id).eq("org_id", org.id).select("id");
+  if (error?.code === "23505") back(slug, "error", "That person already has a role there.");
   if (error || !data?.length) back(slug, "error", "You can't change that person's role.");
   revalidatePath(`/o/${slug}/settings`);
 }

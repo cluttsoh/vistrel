@@ -19,6 +19,11 @@ interface Props {
   slug: string;
   orgId: string;
   sizes: SizeOption[];
+  /** Where uploads can go when the church has campuses (id null = shared library). */
+  places?: { id: string | null; label: string }[];
+  defaultPlace?: string | null;
+  /** Contributors: uploads wait for an editor's approval. */
+  needsApproval?: boolean;
 }
 
 const ACCEPT = "image/jpeg,image/png,image/webp,image/gif,video/mp4";
@@ -29,7 +34,8 @@ const MAX_BYTES = 500 * 1024 * 1024;
  * (storage RLS checks membership), then records the file. Pictures are
  * resized here to the screen's exact pixels, so panels never scale them.
  */
-export function Uploader({ slug, orgId, sizes }: Props) {
+export function Uploader({ slug, orgId, sizes, places = [], defaultPlace = null, needsApproval = false }: Props) {
+  const [place, setPlace] = useState<string>(defaultPlace ?? "");
   const router = useRouter();
   const input = useRef<HTMLInputElement>(null);
   const [sizeIndex, setSizeIndex] = useState(0);
@@ -105,6 +111,7 @@ export function Uploader({ slug, orgId, sizes }: Props) {
       bytes: blob.size,
       md5,
       title,
+      campusId: place || null,
     });
     if (res.error) throw new Error(res.error);
     return notes;
@@ -112,6 +119,18 @@ export function Uploader({ slug, orgId, sizes }: Props) {
 
   return (
     <div className="space-y-4">
+      {places.length > 1 && (
+        <Select label="Add to" value={place} onChange={(e) => setPlace(e.target.value)}>
+          {places.map((p) => (
+            <option key={p.id ?? "shared"} value={p.id ?? ""}>
+              {p.label}
+            </option>
+          ))}
+        </Select>
+      )}
+      {needsApproval && (
+        <p className="text-sm text-muted">New graphics wait for an editor to approve them before they can go on screens.</p>
+      )}
       <div className="grid gap-3 sm:grid-cols-[1fr_1fr_auto] sm:items-end">
         <Select label="Size for" value={sizeIndex} onChange={(e) => setSizeIndex(Number(e.target.value))}>
           {sizes.map((s, i) => (

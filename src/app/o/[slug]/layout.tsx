@@ -1,13 +1,17 @@
 import Link from "next/link";
 import { Logo } from "@/components/ui";
+import { loadPendingCounts } from "@/lib/approvals/data";
 import { loadEmergencyState } from "@/lib/emergency/data";
 import { loadOrg } from "@/lib/tenant";
 import { TenantNav } from "./nav";
 
 export default async function TenantLayout(props: LayoutProps<"/o/[slug]">) {
   const { slug } = await props.params;
-  const { supabase, org, supportMode } = await loadOrg(slug);
-  const { active: alert } = await loadEmergencyState(supabase, org.id);
+  const { supabase, org, supportMode, userId, canPublish } = await loadOrg(slug);
+  const [{ active: alert }, pending] = await Promise.all([
+    loadEmergencyState(supabase, org.id),
+    loadPendingCounts(supabase, org.id, userId, canPublish),
+  ]);
 
   return (
     <div className="flex min-h-full flex-1 flex-col">
@@ -47,7 +51,7 @@ export default async function TenantLayout(props: LayoutProps<"/o/[slug]">) {
             <Logo className="h-5 w-auto opacity-70" />
           </div>
         </div>
-        <TenantNav slug={slug} />
+        <TenantNav slug={slug} approvals={pending.toReview} showApprovals={pending.ready} />
         <div className="spectrum-rule opacity-60" />
       </header>
       <main className="mx-auto w-full max-w-5xl flex-1 px-4 py-6 sm:px-6">{props.children}</main>

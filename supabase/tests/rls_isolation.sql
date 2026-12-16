@@ -419,6 +419,174 @@ select _t.expect_count('select 1 from public.organizations', 1);
 reset role;
 
 -- ---------------------------------------------------------------------------
+-- Approval and the multi-campus library
+-- ---------------------------------------------------------------------------
+select set_config('request.jwt.claim.sub', '', true);
+insert into auth.users (id, email) values
+  ('00000000-0000-0000-0000-000000000010', 'ed@north.test'),    -- Alpha North editor
+  ('00000000-0000-0000-0000-000000000011', 'vol@north.test');   -- Alpha North contributor
+insert into public.campuses (id, org_id, name) values
+  ('ac000000-0000-0000-0000-000000000001', 'a0000000-0000-0000-0000-000000000000', 'North'),
+  ('ac000000-0000-0000-0000-000000000002', 'a0000000-0000-0000-0000-000000000000', 'South');
+insert into public.memberships (org_id, user_id, campus_id, role) values
+  ('a0000000-0000-0000-0000-000000000000', '00000000-0000-0000-0000-000000000010', 'ac000000-0000-0000-0000-000000000001', 'editor'),
+  ('a0000000-0000-0000-0000-000000000000', '00000000-0000-0000-0000-000000000011', 'ac000000-0000-0000-0000-000000000001', 'contributor');
+insert into public.panels (id, org_id, campus_id, serial_number, friendly_name) values
+  ('a1000000-0000-0000-0000-000000000001', 'a0000000-0000-0000-0000-000000000000', 'ac000000-0000-0000-0000-000000000001', 'TU-NORTH-1', 'North lobby');
+insert into public.media (id, org_id, campus_id, storage_path, kind, mime_type) values
+  ('a2000000-0000-0000-0000-000000000002', 'a0000000-0000-0000-0000-000000000000', 'ac000000-0000-0000-0000-000000000002',
+   'a0000000-0000-0000-0000-000000000000/south.png', 'image', 'image/png');
+-- Graphics added before this feature, or by the server, are approved.
+select _t.expect_count($q$select 1 from public.media where approval_status = 'approved'
+  and id in ('a2000000-0000-0000-0000-000000000000', 'a2000000-0000-0000-0000-000000000002')$q$, 2);
+-- Cara's earlier upload (contributor) waits for approval.
+select _t.expect_count($q$select 1 from public.media where storage_path like '%/cara.png' and approval_status = 'pending'$q$, 1);
+
+set local role authenticated;
+-- Vol (North contributor): her upload waits, and she can't share or approve it.
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000011', true);
+insert into public.media (id, org_id, campus_id, storage_path, kind, mime_type, uploaded_by, approval_status, shared_across_campuses)
+values ('a2000000-0000-0000-0000-000000000003', 'a0000000-0000-0000-0000-000000000000', 'ac000000-0000-0000-0000-000000000001',
+        'a0000000-0000-0000-0000-000000000000/vol.png', 'image', 'image/png', '00000000-0000-0000-0000-000000000011', 'approved', true);
+select _t.expect_count($q$select 1 from public.media where id = 'a2000000-0000-0000-0000-000000000003'
+  and approval_status = 'pending' and not shared_across_campuses$q$, 1);
+update public.media set approval_status = 'approved' where id = 'a2000000-0000-0000-0000-000000000003';
+select _t.expect_count($q$select 1 from public.media where id = 'a2000000-0000-0000-0000-000000000003' and approval_status = 'pending'$q$, 1);
+-- Not into the shared library or another campus.
+select _t.expect_error($q$
+  insert into public.media (org_id, storage_path, kind, mime_type, uploaded_by)
+  values ('a0000000-0000-0000-0000-000000000000', 'a0000000-0000-0000-0000-000000000000/v2.png', 'image', 'image/png',
+          '00000000-0000-0000-0000-000000000011')$q$, '42501');
+select _t.expect_error($q$
+  insert into public.media (org_id, campus_id, storage_path, kind, mime_type, uploaded_by)
+  values ('a0000000-0000-0000-0000-000000000000', 'ac000000-0000-0000-0000-000000000002',
+          'a0000000-0000-0000-0000-000000000000/v3.png', 'image', 'image/png', '00000000-0000-0000-0000-000000000011')$q$, '42501');
+-- She proposes a new North playlist using her waiting graphic.
+select _t.expect_count($q$
+  select 1 where public.submit_playlist_request('a0000000-0000-0000-0000-000000000000', null, 'North welcome',
+    '[{"media_id":"a2000000-0000-0000-0000-000000000003","duration_seconds":9}]',
+    'ac000000-0000-0000-0000-000000000001', 'For Sunday') is not null$q$, 1);
+-- Not with Beta's graphic, South's unshared one, or garbage.
+select _t.expect_error($q$
+  select public.submit_playlist_request('a0000000-0000-0000-0000-000000000000', null, 'x',
+    '[{"media_id":"b2000000-0000-0000-0000-000000000000"}]', 'ac000000-0000-0000-0000-000000000001')$q$, '23514');
+select _t.expect_error($q$
+  select public.submit_playlist_request('a0000000-0000-0000-0000-000000000000', null, 'x',
+    '[{"media_id":"a2000000-0000-0000-0000-000000000002"}]', 'ac000000-0000-0000-0000-000000000001')$q$, '23514');
+select _t.expect_error($q$
+  select public.submit_playlist_request('a0000000-0000-0000-0000-000000000000', null, 'x',
+    '[{"media_id":"nope"}]', 'ac000000-0000-0000-0000-000000000001')$q$, '23514');
+-- Not for South, not into Beta, and she can't approve or save playlists herself.
+select _t.expect_error($q$
+  select public.submit_playlist_request('a0000000-0000-0000-0000-000000000000', null, 'x', '[]',
+    'ac000000-0000-0000-0000-000000000002')$q$, '42501');
+select _t.expect_error($q$
+  select public.submit_playlist_request('b0000000-0000-0000-0000-000000000000', 'b3000000-0000-0000-0000-000000000000', 'x', '[]')$q$, '42501');
+select _t.expect_error($q$select public.review_media(array['a2000000-0000-0000-0000-000000000003']::uuid[], true)$q$, '42501');
+select _t.expect_error($q$
+  select public.review_playlist_request(id, true) from public.content_requests$q$, '42501');
+select _t.expect_error($q$
+  insert into public.content_requests (org_id, name) values ('a0000000-0000-0000-0000-000000000000', 'x')$q$, '42501');
+
+-- Bob (Beta) sees none of it and can't review it.
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', true);
+select _t.expect_count('select 1 from public.content_requests', 0);
+select _t.expect_error($q$select public.review_media(array['a2000000-0000-0000-0000-000000000003']::uuid[], true)$q$, '42501');
+reset role;
+select set_config('_t.req', (select id::text from public.content_requests where name = 'North welcome'), true);
+set local role authenticated;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', true);
+select _t.expect_error(format('select public.review_playlist_request(%L, true)', current_setting('_t.req')), '42501');
+
+-- Ed (North editor): church-wide content and South's are not his to change.
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000010', true);
+select _t.expect_error($q$
+  select public.save_playlist('a3000000-0000-0000-0000-000000000000', 'x', '[]')$q$, '42501');
+select _t.expect_error($q$
+  insert into public.playlists (org_id, name) values ('a0000000-0000-0000-0000-000000000000', 'shared')$q$, '42501');
+select _t.expect_error($q$select public.review_media(array['a2000000-0000-0000-0000-000000000002']::uuid[], true)$q$, '42501');
+-- He approves Vol's playlist: it's created at North and her graphic is approved with it.
+select _t.expect_count(format('select 1 where public.review_playlist_request(%L, true, %L) is not null',
+  current_setting('_t.req'), 'Looks great'), 1);
+select _t.expect_error(format('select public.review_playlist_request(%L, true)', current_setting('_t.req')), '55000');
+select _t.expect_count($q$select 1 from public.playlists where name = 'North welcome'
+  and campus_id = 'ac000000-0000-0000-0000-000000000001'$q$, 1);
+select _t.expect_count($q$select 1 from public.playlist_items i join public.playlists p on p.id = i.playlist_id
+  where p.name = 'North welcome' and i.duration_seconds = 9$q$, 1);
+select _t.expect_count($q$select 1 from public.media where id = 'a2000000-0000-0000-0000-000000000003'
+  and approval_status = 'approved' and reviewed_by = '00000000-0000-0000-0000-000000000010'$q$, 1);
+select _t.expect_count($q$select 1 from public.content_requests where status = 'approved' and review_note = 'Looks great'$q$, 1);
+-- He plans it on the North screen, and can't plan the church-wide screen.
+insert into public.schedules (org_id, playlist_id, panel_id, kind)
+select 'a0000000-0000-0000-0000-000000000000', id, 'a1000000-0000-0000-0000-000000000001', 'default'
+from public.playlists where name = 'North welcome';
+select _t.expect_error($q$
+  insert into public.schedules (org_id, playlist_id, panel_id, kind, days_of_week, start_time, end_time)
+  values ('a0000000-0000-0000-0000-000000000000', 'a3000000-0000-0000-0000-000000000000',
+          'a1000000-0000-0000-0000-000000000000', 'weekly', '{0}', '09:00', '10:00')$q$, '42501');
+-- The shared playlist is fine on his North screen.
+insert into public.schedules (org_id, playlist_id, panel_id, kind, days_of_week, start_time, end_time)
+values ('a0000000-0000-0000-0000-000000000000', 'a3000000-0000-0000-0000-000000000000',
+        'a1000000-0000-0000-0000-000000000001', 'weekly', '{0}', '09:00', '10:00');
+-- A North playlist can't use South's unshared graphic.
+select _t.expect_error($q$
+  insert into public.playlist_items (playlist_id, org_id, position, media_id)
+  select id, org_id, 5, 'a2000000-0000-0000-0000-000000000002' from public.playlists where name = 'North welcome'$q$, '23514');
+reset role;
+
+set local role authenticated;
+-- Alice (owner) can't put the North-only playlist on a church-wide screen, or move it away from North's screen.
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000a', true);
+select _t.expect_error($q$
+  insert into public.schedules (org_id, playlist_id, panel_id, kind, days_of_week, start_time, end_time)
+  select 'a0000000-0000-0000-0000-000000000000', id, 'a1000000-0000-0000-0000-000000000000', 'weekly', '{0}', '09:00', '10:00'
+  from public.playlists where name = 'North welcome'$q$, '23514');
+select _t.expect_error($q$
+  update public.playlists set campus_id = 'ac000000-0000-0000-0000-000000000002' where name = 'North welcome'$q$, '23514');
+-- Un-sharing or moving a graphic that other playlists use is refused.
+select _t.expect_error($q$
+  update public.media set campus_id = 'ac000000-0000-0000-0000-000000000002' where id = 'a2000000-0000-0000-0000-000000000003'$q$, '23514');
+-- Sharing South's graphic makes it usable at North.
+update public.media set shared_across_campuses = true where id = 'a2000000-0000-0000-0000-000000000002';
+insert into public.playlist_items (playlist_id, org_id, position, media_id)
+select id, org_id, 5, 'a2000000-0000-0000-0000-000000000002' from public.playlists where name = 'North welcome';
+
+-- Vol replaces her approved picture: it waits for approval again.
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000011', true);
+update public.media set storage_path = 'a0000000-0000-0000-0000-000000000000/vol-v2.png', md5 = 'x'
+  where id = 'a2000000-0000-0000-0000-000000000003';
+select _t.expect_count($q$select 1 from public.media where id = 'a2000000-0000-0000-0000-000000000003'
+  and approval_status = 'pending' and reviewed_by is null$q$, 1);
+-- She proposes a change to the North playlist, then withdraws it.
+select public.submit_playlist_request('a0000000-0000-0000-0000-000000000000', id, null, '[]') from public.playlists where name = 'North welcome';
+select public.submit_playlist_request('a0000000-0000-0000-0000-000000000000', id, null, '[]') from public.playlists where name = 'North welcome';
+select _t.expect_count($q$select 1 from public.content_requests where status = 'pending'$q$, 1); -- resubmitting replaced it
+select _t.expect_count($q$select 1 where public.withdraw_content_request((select id from public.content_requests where status = 'pending'))$q$, 1);
+select _t.expect_count($q$select 1 where public.withdraw_content_request((select id from public.content_requests where status = 'withdrawn'))$q$, 0);
+
+-- Ed rejects the new version with a note; a rejected graphic can't be proposed.
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000010', true);
+select _t.expect_count($q$select 1 where public.review_media(array['a2000000-0000-0000-0000-000000000003']::uuid[], false, 'Typo in the date') = 1$q$, 1);
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000011', true);
+select _t.expect_count($q$select 1 from public.media where id = 'a2000000-0000-0000-0000-000000000003'
+  and approval_status = 'rejected' and review_note = 'Typo in the date'$q$, 1);
+select _t.expect_error($q$
+  select public.submit_playlist_request('a0000000-0000-0000-0000-000000000000', null, 'x',
+    '[{"media_id":"a2000000-0000-0000-0000-000000000003"}]', 'ac000000-0000-0000-0000-000000000001')$q$, '23514');
+reset role;
+
+-- Clean up so the staff checks below count as before.
+select set_config('request.jwt.claim.sub', '', true);
+delete from public.content_requests;
+delete from public.schedules where panel_id = 'a1000000-0000-0000-0000-000000000001';
+delete from public.playlists where name = 'North welcome';
+delete from public.media where id in ('a2000000-0000-0000-0000-000000000002', 'a2000000-0000-0000-0000-000000000003');
+delete from public.panels where id = 'a1000000-0000-0000-0000-000000000001';
+delete from public.memberships where campus_id is not null;
+delete from public.campuses where id in ('ac000000-0000-0000-0000-000000000001', 'ac000000-0000-0000-0000-000000000002');
+delete from public.audit_log where org_id = 'a0000000-0000-0000-0000-000000000000';
+
+-- ---------------------------------------------------------------------------
 -- Staff
 -- ---------------------------------------------------------------------------
 set local role authenticated;
