@@ -108,6 +108,19 @@ export interface EmergencyInput {
   durationSeconds?: number;
 }
 
+/**
+ * A time of day the player acts on its own (player-local time), every week on
+ * the given days. Sent to the player as a whole list: an empty list clears it.
+ */
+export interface TimedEntry {
+  /** 0 = Sunday. */
+  weekdays: number[];
+  /** HH:MM, 24-hour. */
+  time: string;
+}
+export type ScreenScheduleEntry = TimedEntry & { on: boolean };
+export type BrightnessScheduleEntry = TimedEntry & { percent: number };
+
 export interface PlayerStatus {
   playerId: PlayerId;
   online: boolean;

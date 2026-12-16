@@ -50,3 +50,21 @@ export async function enqueueProgramRefresh(
   if (iErr) throw new Error(iErr.message);
   return rows.length;
 }
+
+/**
+ * Re-sends each screen's on/off and brightness times (daily), so a screen
+ * that was offline or still in mock mode when they were saved gets them, and
+ * the dates on the player keep rolling forward. Skips quietly before the
+ * panel_health_and_power migration.
+ */
+export async function enqueueScheduleRefresh(admin: SupabaseClient, orgId: string): Promise<number> {
+  const { data, error } = await admin.from("panel_power_rules").select("panel_id").eq("org_id", orgId);
+  if (error) return 0;
+  const ids = [...new Set((data ?? []).map((r) => r.panel_id as string))];
+  if (ids.length === 0) return 0;
+  const { error: iErr } = await admin.from("publish_jobs").insert(
+    ids.map((panel_id) => ({ org_id: orgId, panel_id, kind: "control" as const, payload: { action: "schedule", reason: "daily refresh" } })),
+  );
+  if (iErr) throw new Error(iErr.message);
+  return ids.length;
+}

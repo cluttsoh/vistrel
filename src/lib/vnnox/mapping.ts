@@ -14,6 +14,9 @@ import {
   type ProgramSlide,
   type ProgramWindow,
   type PublishProgramInput,
+  type TimedEntry,
+  type ScreenScheduleEntry,
+  type BrightnessScheduleEntry,
 } from "./types";
 
 export interface VnnoxPlan {
@@ -417,5 +420,56 @@ export function emergencyBody(input: EmergencyInput): VnnoxEmergencyBody {
     playerIds: input.playerIds,
     attribute: { spotsType: "IMMEDIATELY", normalProgramStatus: "PAUSE", duration },
     page: { name: "Emergency", widgets: [{ ...widgetForSlide(input.slides[0], "Emergency"), duration }] },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Scheduled control (checked 2026-12-16):
+//   POST /v2/player/scheduled-control/screen-status  { playerIds, schedules[{startDate, endDate, weekDays, execTime, status}] }
+//   POST /v2/player/scheduled-control/brightness     { playerIds, schedules[{startDate, endDate, weekDays, execTime, type: 0, value}] }
+// Each call replaces the player's whole list; [] clears it. execTime is player local time.
+// ---------------------------------------------------------------------------
+
+/** How long a timetable stays valid on the player. Re-saving any rule renews it. */
+export const SCHEDULE_YEARS = 5;
+
+interface ScheduledItemBase {
+  startDate: string;
+  endDate: string;
+  weekDays: number[];
+  execTime: string;
+}
+
+function timedItem(e: TimedEntry, today: string): ScheduledItemBase {
+  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(e.time)) {
+    throw new PlayerPlatformError(`Bad time "${e.time}" (use HH:MM).`, { retryable: false });
+  }
+  const days = [...new Set(e.weekdays)].filter((d) => Number.isInteger(d) && d >= 0 && d <= 6).sort();
+  // Yesterday, so a player a time zone behind UTC already counts today.
+  const start = addDays(today, -1);
+  return {
+    startDate: start,
+    endDate: addDays(start, 365 * SCHEDULE_YEARS),
+    weekDays: days.length === 7 ? [] : days,
+    execTime: `${e.time}:00`,
+  };
+}
+
+export function scheduledScreenBody(playerIds: string[], entries: ScreenScheduleEntry[], today: string) {
+  return {
+    playerIds,
+    schedules: entries.map((e) => ({ ...timedItem(e, today), status: e.on ? "OPEN" : "CLOSE" })),
+  };
+}
+
+export function scheduledBrightnessBody(playerIds: string[], entries: BrightnessScheduleEntry[], today: string) {
+  return {
+    playerIds,
+    schedules: entries.map((e) => {
+      if (!Number.isFinite(e.percent) || e.percent < 0 || e.percent > 100) {
+        throw new PlayerPlatformError("Brightness must be 0 to 100.", { retryable: false });
+      }
+      return { ...timedItem(e, today), type: 0, value: Math.round(e.percent) };
+    }),
   };
 }

@@ -6,6 +6,8 @@ import { loadEmergencyState, takeoversFor } from "@/lib/emergency/data";
 import { loadWalls } from "@/lib/publish/walls-db";
 import type { Wall } from "@/lib/schedule/walls";
 import { loadOrg } from "@/lib/tenant";
+import { OfflineBanner } from "@/components/offline-banner";
+import { loadOpenAlerts } from "@/lib/health/data";
 
 // "Now playing": one card per screen, each a live simulator of what the
 // schedule puts on it. Real panel snapshots arrive with the VNNOX integration.
@@ -14,11 +16,12 @@ export default async function TenantHome(props: PageProps<"/o/[slug]">) {
   const { supabase, org, words } = await loadOrg(slug);
 
   const walls = await loadWalls(supabase, org.id).catch(() => [] as Wall[]);
-  const [panels, rows, playlists, emergency] = await Promise.all([
+  const [panels, rows, playlists, emergency, alerts] = await Promise.all([
     loadScreens(supabase, org.id, walls),
     loadScheduleRows(supabase, org.id),
     loadPlaylists(supabase, org.id),
     loadEmergencyState(supabase, org.id),
+    loadOpenAlerts(supabase, org.id),
   ]);
   const [designParts, takeovers] = await Promise.all([
     loadDesignParts(supabase, playlists),
@@ -28,6 +31,7 @@ export default async function TenantHome(props: PageProps<"/o/[slug]">) {
   return (
     <>
       <PageHeader title="Now playing" subtitle={`What's on every screen at your ${words.org}.`} />
+      <OfflineBanner slug={slug} alerts={alerts} names={new Map(panels.map((p) => [p.id, p.name]))} />
 
       <div className="mb-8 grid gap-3 sm:grid-cols-3">
         <ButtonLink href={`/o/${slug}/playlists`} className="min-h-16 text-base">Change what&apos;s showing</ButtonLink>

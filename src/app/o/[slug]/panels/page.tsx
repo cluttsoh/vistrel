@@ -7,6 +7,8 @@ import { loadEmergencyState, takeoversFor } from "@/lib/emergency/data";
 import { loadWalls } from "@/lib/publish/walls-db";
 import { wallGeometry, type Wall } from "@/lib/schedule/walls";
 import { loadOrg } from "@/lib/tenant";
+import { OfflineBanner } from "@/components/offline-banner";
+import { durationSince, loadOpenAlerts } from "@/lib/health/data";
 import { deleteGroup, renamePanel } from "./actions";
 import { EditGroupToggle, GroupEditor } from "./group-editor";
 
@@ -14,7 +16,7 @@ export default async function PanelsPage(props: PageProps<"/o/[slug]/panels">) {
   const { slug } = await props.params;
   const { supabase, org, canManage, words } = await loadOrg(slug);
 
-  const [{ data: panels }, walls, rows, playlists, emergency] = await Promise.all([
+  const [{ data: panels }, walls, rows, playlists, emergency, alerts] = await Promise.all([
     supabase
       .from("panels")
       .select("id, friendly_name, serial_number, model, status, width_px, height_px, firmware_version, last_seen_at, campuses(name)")
@@ -24,7 +26,9 @@ export default async function PanelsPage(props: PageProps<"/o/[slug]/panels">) {
     loadScheduleRows(supabase, org.id),
     loadPlaylists(supabase, org.id),
     loadEmergencyState(supabase, org.id),
+    loadOpenAlerts(supabase, org.id),
   ]);
+  const alertByPanel = new Map(alerts.map((a) => [a.panelId, a]));
   const screens = await loadScreens(supabase, org.id, walls);
   const [designParts, takeovers] = await Promise.all([
     loadDesignParts(supabase, playlists),
@@ -43,6 +47,7 @@ export default async function PanelsPage(props: PageProps<"/o/[slug]/panels">) {
   return (
     <>
       <PageHeader title="Screens" subtitle="Give each screen a name everyone recognizes, like “Lobby left”." />
+      <OfflineBanner slug={slug} alerts={alerts} names={new Map((panels ?? []).map((p) => [p.id as string, (p.friendly_name ?? p.serial_number) as string]))} />
       <div className="space-y-3">
         {(panels ?? []).map((p) => (
           <Card key={p.id}>
@@ -81,8 +86,11 @@ export default async function PanelsPage(props: PageProps<"/o/[slug]/panels">) {
               </div>
               <div className="flex flex-col items-end gap-2">
                 <StatusDot status={p.status as "online" | "offline" | "unknown"} />
+                {alertByPanel.get(p.id) && (
+                  <span className="text-xs text-amber-200">for {durationSince(alertByPanel.get(p.id)!.startedAt)}</span>
+                )}
                 <Link href={`/o/${slug}/panels/${p.id}`} className="text-sm text-cloud hover:underline">
-                  Preview
+                  Preview and controls
                 </Link>
               </div>
             </div>

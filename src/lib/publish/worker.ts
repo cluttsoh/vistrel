@@ -9,6 +9,7 @@ import type { PlayerPlatform } from "../vnnox/adapter";
 import { buildProgramForPanel, type ProgramDraft } from "./program";
 import { loadWalls } from "./walls-db";
 import { chainedLeadFor } from "../schedule/walls";
+import { ruleFromRow, toPlayerSchedules, type PowerRuleRow } from "../health/rules";
 import {
   PlayerPlatformError,
   type EmergencyInput,
@@ -89,6 +90,12 @@ export async function processPublishQueue(
             vnnox_response: err instanceof PlayerPlatformError ? (err.options.raw ?? null) : null,
           })
           .eq("id", job.id);
+        if (job.kind === "screenshot" && typeof job.payload.screenshot_id === "string") {
+          await db
+            .from("panel_screenshots")
+            .update({ status: "failed", error: `Couldn't ask the screen: ${message}` })
+            .eq("id", job.payload.screenshot_id);
+        }
         result.failed++;
       }
     }
@@ -121,6 +128,15 @@ export interface EmergencyImage {
   bytes: number;
   width: number;
   height: number;
+}
+
+/** An emergency message must be seen: turn a screen that a timetable blacked out back on. */
+async function wakeScreen(platform: PlayerPlatform, playerId: string) {
+  try {
+    await platform.setScreenPower([playerId], true);
+  } catch (err) {
+    console.warn("emergency: couldn't turn the screen on", (err as Error).message);
+  }
 }
 
 async function runJob(
@@ -173,6 +189,7 @@ async function runJob(
         const { data: signed, error } = await db.storage.from("media").createSignedUrl(img.path, EMERGENCY_URL_SECONDS);
         if (error || !signed?.signedUrl) throw new Error(error?.message ?? "Couldn't sign the emergency picture");
         const seconds = Number(p.duration_seconds) > 0 ? Number(p.duration_seconds) : undefined;
+        await wakeScreen(platform, playerId);
         return platform.startEmergency({
           playerIds: [playerId],
           durationSeconds: seconds,
@@ -185,21 +202,61 @@ async function runJob(
           ],
         });
       }
-      return platform.startEmergency({
+      await platform.startEmergency({
         ...(p as unknown as Omit<EmergencyInput, "playerIds">),
         playerIds: [playerId],
       });
+      await wakeScreen(platform, playerId);
+      return;
     }
     case "control": {
-      const playerId = await playerIdFor(db, platform, job.panel_id);
-      if (p.action === "brightness") return platform.setBrightness([playerId], Number(p.percent));
-      if (p.action === "power") return platform.setScreenPower([playerId], Boolean(p.on));
+      // A chained wall's screens are all driven by the first screen's player.
+      let target = job.panel_id as string;
+      if (target) {
+        const lead = chainedLeadFor(target, await walls(db, job.org_id).catch(() => []));
+        if (lead) target = lead;
+      }
+      const playerId = await playerIdFor(db, platform, target);
+      if (p.action === "brightness") {
+        await platform.setBrightness([playerId], Number(p.percent));
+        await db.from("panels").update({ brightness: Math.round(Number(p.percent)) }).eq("id", job.panel_id);
+        return;
+      }
+      if (p.action === "power") {
+        await platform.setScreenPower([playerId], Boolean(p.on));
+        await db.from("panels").update({ screen_on: Boolean(p.on) }).eq("id", job.panel_id);
+        return;
+      }
       if (p.action === "restart") return platform.restart([playerId]);
+      if (p.action === "schedule") {
+        // Built at send time from the latest saved times, like programs.
+        const { data: rows, error } = await db
+          .from("panel_power_rules")
+          .select("action, percent, weekdays, at_time")
+          .eq("panel_id", target);
+        if (error) throw new PlayerPlatformError(`Couldn't read the screen's times: ${error.message}`, { retryable: false });
+        const schedules = toPlayerSchedules(((rows ?? []) as PowerRuleRow[]).map(ruleFromRow));
+        await platform.setScreenSchedule([playerId], schedules.screen);
+        await platform.setBrightnessSchedule([playerId], schedules.brightness);
+        await db.from("publish_jobs").update({ payload: { ...p, sent: schedules } }).eq("id", job.id);
+        return;
+      }
       throw new PlayerPlatformError(`Unknown control action ${String(p.action)}`, { retryable: false });
     }
     case "screenshot": {
-      const playerId = await playerIdFor(db, platform, job.panel_id);
-      return platform.requestScreenshot(playerId, String(p.noticeUrl));
+      let target = job.panel_id as string;
+      const lead = target ? chainedLeadFor(target, await walls(db, job.org_id).catch(() => [])) : null;
+      if (lead) target = lead;
+      const playerId = await playerIdFor(db, platform, target);
+      await platform.requestScreenshot(playerId, String(p.noticeUrl));
+      // The mock has no camera: the app shows the simulator's picture instead.
+      if (platform.name === "mock" && typeof p.screenshot_id === "string") {
+        await db
+          .from("panel_screenshots")
+          .update({ status: "simulated", received_at: new Date().toISOString() })
+          .eq("id", p.screenshot_id);
+      }
+      return;
     }
   }
 }

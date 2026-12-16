@@ -1,13 +1,15 @@
 import { randomUUID } from "node:crypto";
 import { assertBatch, type PlayerPlatform } from "./adapter";
-import { emergencyBody, normalProgramBody } from "./mapping";
+import { emergencyBody, normalProgramBody, scheduledBrightnessBody, scheduledScreenBody } from "./mapping";
 import { RateLimiter, VNNOX_LIMITS } from "./rate-limit";
 import { buildAuthHeaders } from "./signing";
 import {
   PlayerPlatformError,
   VnnoxPermissionError,
   type CallRecord,
+  type BrightnessScheduleEntry,
   type EmergencyInput,
+  type ScreenScheduleEntry,
   type PlayerId,
   type PlayerStatus,
   type PlayerSummary,
@@ -133,6 +135,20 @@ export class VnnoxPlayerPlatform implements PlayerPlatform {
     assertSent(res, playerIds, "Restart");
   }
 
+  async setScreenSchedule(playerIds: PlayerId[], entries: ScreenScheduleEntry[]): Promise<void> {
+    assertBatch(playerIds);
+    const body = scheduledScreenBody(playerIds, entries, utcToday());
+    const res = await this.request<SendResult>("POST", "/v2/player/scheduled-control/screen-status", body);
+    assertSent(res, playerIds, "Screen on/off times");
+  }
+
+  async setBrightnessSchedule(playerIds: PlayerId[], entries: BrightnessScheduleEntry[]): Promise<void> {
+    assertBatch(playerIds);
+    const body = scheduledBrightnessBody(playerIds, entries, utcToday());
+    const res = await this.request<SendResult>("POST", "/v2/player/scheduled-control/brightness", body);
+    assertSent(res, playerIds, "Brightness times");
+  }
+
   // Result arrives as POST JSON { playerId, playerTime, screenShotUrl } at
   // noticeUrl (unsigned; the image URL expires after 2 hours; answer within 3s).
   async requestScreenshot(playerId: PlayerId, noticeUrl: string): Promise<void> {
@@ -241,6 +257,10 @@ export class VnnoxPlayerPlatform implements PlayerPlatform {
       });
     }
   }
+}
+
+function utcToday(): string {
+  return new Date().toISOString().slice(0, 10);
 }
 
 function vendorError(parsed: unknown): { code: string; message: string } | undefined {

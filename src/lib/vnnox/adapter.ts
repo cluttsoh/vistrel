@@ -1,5 +1,7 @@
 import type {
+  BrightnessScheduleEntry,
   EmergencyInput,
+  ScreenScheduleEntry,
   PlayerId,
   PlayerStatus,
   PlayerSummary,
@@ -29,6 +31,14 @@ export interface PlayerPlatform {
   setBrightness(playerIds: PlayerId[], percent: number): Promise<void>;
   setScreenPower(playerIds: PlayerId[], on: boolean): Promise<void>;
   restart(playerIds: PlayerId[]): Promise<void>;
+
+  /**
+   * Replace the player's own on/off and brightness timetables. The player runs
+   * them in its local time, so they keep working without the internet.
+   * An empty list clears that timetable.
+   */
+  setScreenSchedule(playerIds: PlayerId[], entries: ScreenScheduleEntry[]): Promise<void>;
+  setBrightnessSchedule(playerIds: PlayerId[], entries: BrightnessScheduleEntry[]): Promise<void>;
 
   /**
    * Ask a player for a screenshot. VNNOX answers later at noticeUrl (unsigned),
