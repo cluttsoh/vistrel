@@ -8,6 +8,8 @@ import { controllerLabel, loadCatalog, sourceLabel } from "@/lib/admin/catalog";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { assignPanel } from "../../actions";
 import { bindPlayer, queueRegistration, retirePanel, updatePanel } from "../../setup-actions";
+import { setSimulateOffline } from "../../health/actions";
+import { durationSince } from "@/lib/health/data";
 
 export default async function PanelDetail(props: PageProps<"/admin/panels/[id]">) {
   const { id } = await props.params;
@@ -28,6 +30,19 @@ export default async function PanelDetail(props: PageProps<"/admin/panels/[id]">
     supabase.from("publish_jobs").select("id, kind, status, last_error, created_at").eq("panel_id", panel.id).order("created_at", { ascending: false }).limit(5),
   ]);
   const catalog = await loadCatalog({ includeRetired: true });
+  const healthRes = await createAdminClient()
+    .from("panels")
+    .select("offline_since, health_checked_at, brightness, screen_on, panel_vnnox(simulate_offline), organizations(slug)")
+    .eq("id", panel.id)
+    .maybeSingle();
+  const health = healthRes.error ? null : (healthRes.data as unknown as {
+    offline_since: string | null;
+    health_checked_at: string | null;
+    brightness: number | null;
+    screen_on: boolean | null;
+    panel_vnnox: { simulate_offline: boolean } | null;
+    organizations: { slug: string } | null;
+  } | null);
   let link: { model_id: string | null; model_source_id: string | null } | null = null;
   if (catalog.dbReady) {
     const { data } = await createAdminClient().from("panels").select("model_id, model_source_id").eq("id", panel.id).maybeSingle();
@@ -157,6 +172,37 @@ export default async function PanelDetail(props: PageProps<"/admin/panels/[id]">
             />
             <Button variant="ghost">Save player ID</Button>
           </form>
+        </Card>
+
+        <Card>
+          <h2 className="mb-3 text-lg font-semibold">Health</h2>
+          {!health ? (
+            <p className="text-sm text-muted">Turns on once panel_health_and_power.sql has been pasted.</p>
+          ) : (
+            <div className="space-y-2 text-sm">
+              <p>
+                {panel.status === "offline" && health.offline_since ? `Offline for ${durationSince(health.offline_since)}.` : `Status: ${panel.status}.`}{" "}
+                <span className="text-muted">{health.health_checked_at ? `Checked ${durationSince(health.health_checked_at)} ago.` : "Not checked yet."}</span>
+              </p>
+              <p className="text-xs text-muted">
+                Last set: brightness {health.brightness ?? "?"}%, screen {health.screen_on === null ? "?" : health.screen_on ? "on" : "off"}
+              </p>
+              {health.organizations && panel.org_id && (
+                <p className="text-xs text-muted">
+                  Controls, snapshots and on/off times are on the church&apos;s screen page (start a support session from the organization page to change them):{" "}
+                  <Link href={`/o/${health.organizations.slug}/panels/${panel.id}#health`} className="text-cloud hover:underline">open it</Link>
+                </p>
+              )}
+              {process.env.VNNOX_MODE !== "live" && panel.org_id && staffRole !== "installer" && (
+                <form action={setSimulateOffline} className="pt-2">
+                  <input type="hidden" name="panel_id" value={panel.id} />
+                  <input type="hidden" name="offline" value={health.panel_vnnox?.simulate_offline ? "0" : "1"} />
+                  <input type="hidden" name="back" value={page} />
+                  <Button variant="ghost">{health.panel_vnnox?.simulate_offline ? "Bring back online (mock)" : "Simulate offline (mock)"}</Button>
+                </form>
+              )}
+            </div>
+          )}
         </Card>
 
         <Card>

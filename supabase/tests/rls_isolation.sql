@@ -330,6 +330,64 @@ delete from public.panel_groups where org_id = 'a0000000-0000-0000-0000-00000000
 reset role;
 
 -- ---------------------------------------------------------------------------
+-- Screen health: on/off times, alerts, snapshots, alert email choices
+-- ---------------------------------------------------------------------------
+set local role service_role;
+insert into public.panel_alerts (org_id, panel_id, started_at) values
+  ('a0000000-0000-0000-0000-000000000000', 'a1000000-0000-0000-0000-000000000000', now()),
+  ('b0000000-0000-0000-0000-000000000000', 'b1000000-0000-0000-0000-000000000000', now());
+insert into public.panel_screenshots (org_id, panel_id, token_hash) values
+  ('a0000000-0000-0000-0000-000000000000', 'a1000000-0000-0000-0000-000000000000', 'hash-of-secret-token');
+reset role;
+
+set local role authenticated;
+-- Alice (Alpha owner) sets times on her own screen only.
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000a', true);
+insert into public.panel_power_rules (org_id, panel_id, action, at_time)
+values ('a0000000-0000-0000-0000-000000000000', 'a1000000-0000-0000-0000-000000000000', 'off', '22:00');
+select _t.expect_error($q$
+  insert into public.panel_power_rules (org_id, panel_id, action, at_time)
+  values ('b0000000-0000-0000-0000-000000000000', 'b1000000-0000-0000-0000-000000000000', 'off', '22:00')$q$, '42501');
+select _t.expect_error($q$
+  insert into public.panel_power_rules (org_id, panel_id, action, at_time)
+  values ('a0000000-0000-0000-0000-000000000000', 'b1000000-0000-0000-0000-000000000000', 'off', '22:00')$q$, '23503');
+select _t.expect_error($q$
+  insert into public.panel_power_rules (org_id, panel_id, action, at_time)
+  values ('a0000000-0000-0000-0000-000000000000', 'a1000000-0000-0000-0000-000000000000', 'brightness', '18:00')$q$, '23514');
+select _t.expect_count('select 1 from public.panel_alerts', 1);
+select _t.expect_count('select id from public.panel_screenshots', 1);
+select _t.expect_error('select token_hash from public.panel_screenshots', '42501');
+select _t.expect_error($q$insert into public.panel_alerts (org_id, panel_id, started_at)
+  values ('a0000000-0000-0000-0000-000000000000', 'a1000000-0000-0000-0000-000000000000', now())$q$, '42501');
+insert into public.alert_preferences (org_id, user_id, email_offline)
+values ('a0000000-0000-0000-0000-000000000000', '00000000-0000-0000-0000-00000000000a', false);
+select _t.expect_error($q$insert into public.alert_preferences (org_id, user_id, email_offline)
+  values ('a0000000-0000-0000-0000-000000000000', '00000000-0000-0000-0000-00000000000c', true)$q$, '42501');
+-- Cara (contributor) reads the times but can't change them; she chooses her own emails.
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', true);
+select _t.expect_count('select 1 from public.panel_power_rules', 1);
+select _t.expect_error($q$
+  insert into public.panel_power_rules (org_id, panel_id, action, at_time)
+  values ('a0000000-0000-0000-0000-000000000000', 'a1000000-0000-0000-0000-000000000000', 'on', '07:00')$q$, '42501');
+insert into public.alert_preferences (org_id, user_id, email_offline)
+values ('a0000000-0000-0000-0000-000000000000', '00000000-0000-0000-0000-00000000000c', true);
+select _t.expect_count('select 1 from public.alert_preferences', 1); -- only her own
+-- Bob (Beta) sees Beta's alert, none of Alpha's times or snapshots, and can't join Alpha's emails.
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', true);
+select _t.expect_count('select 1 from public.panel_alerts', 1);
+select _t.expect_count('select 1 from public.panel_power_rules', 0);
+select _t.expect_count('select id from public.panel_screenshots', 0);
+select _t.expect_error($q$insert into public.alert_preferences (org_id, user_id, email_offline)
+  values ('a0000000-0000-0000-0000-000000000000', '00000000-0000-0000-0000-00000000000b', true)$q$, '42501');
+reset role;
+set local role service_role;
+delete from public.panel_power_rules;
+delete from public.panel_alerts;
+delete from public.panel_screenshots;
+delete from public.alert_preferences;
+reset role;
+
+-- ---------------------------------------------------------------------------
 -- Roles inside a tenant
 -- ---------------------------------------------------------------------------
 set local role authenticated;

@@ -84,3 +84,17 @@ export async function removeTeammate(formData: FormData) {
   if (data[0].user_id === userId) redirect("/o");
   revalidatePath(`/o/${slug}/settings`);
 }
+
+/** Your own "email me when a screen goes offline" choice for this organization. */
+export async function setAlertEmail(formData: FormData) {
+  const slug = String(formData.get("slug"));
+  const { supabase, org, userId, role } = await loadOrg(slug);
+  if (!role) back(slug, "error", "Only members of this organization get alert emails.");
+  const on = formData.get("email_offline") === "on";
+  const { error } = await supabase
+    .from("alert_preferences")
+    .upsert({ org_id: org.id, user_id: userId, email_offline: on, updated_at: new Date().toISOString() });
+  if (error) back(slug, "error", "Alert settings turn on once the pending database update is applied.");
+  revalidatePath(`/o/${slug}/settings`);
+  back(slug, "notice", on ? "You'll get an email when a screen goes offline." : "You won't get offline emails.");
+}

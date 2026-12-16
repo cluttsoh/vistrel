@@ -50,7 +50,9 @@ describe("publish worker", () => {
     const res = await processPublishQueue(db, platform);
     expect(res).toEqual({ claimed: 1, succeeded: 1, failed: 0, retried: 0 });
     expect(platform.players.get("mock-A")?.brightness).toBe(30);
-    expect(updates[0].values.status).toBe("succeeded");
+    // Records the brightness it set, then marks the job done.
+    expect(updates[0].values).toEqual({ brightness: 30 });
+    expect(updates.at(-1)!.values.status).toBe("succeeded");
   });
 
   it("fails jobs for panels with no VNNOX player, without retrying", async () => {

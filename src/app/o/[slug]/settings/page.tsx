@@ -2,7 +2,8 @@ import Link from "next/link";
 import { ConfirmButton } from "@/components/confirm-button";
 import { Button, Card, Field, Notice, PageHeader, Select } from "@/components/ui";
 import { loadOrg } from "@/lib/tenant";
-import { cancelInvitation, inviteTeammate, removeTeammate, setTeammateRole } from "./actions";
+import { emailConfigured } from "@/lib/health/email";
+import { cancelInvitation, inviteTeammate, removeTeammate, setAlertEmail, setTeammateRole } from "./actions";
 
 const roleHelp: Record<string, string> = {
   owner: "Owner: everything, including people",
@@ -16,12 +17,24 @@ export default async function SettingsPage(props: PageProps<"/o/[slug]/settings"
   const { error, notice } = await props.searchParams;
   const { supabase, org, role, words, canManage, supportMode, userId } = await loadOrg(slug);
 
-  const [{ data: members }, { data: invites }] = await Promise.all([
+  const [{ data: members }, { data: invites }, prefsRes] = await Promise.all([
     supabase.from("memberships").select("id, role, user_id, profiles(email, full_name)").eq("org_id", org.id).order("role"),
     canManage
       ? supabase.from("invitations").select("id, email, role").eq("org_id", org.id).is("accepted_at", null).order("created_at")
       : Promise.resolve({ data: [] as { id: string; email: string; role: string }[] }),
+    supabase.from("alert_preferences").select("user_id, email_offline").eq("org_id", org.id),
   ]);
+  // No row = the default: owners and admins get alert emails, others don't.
+  const alertsReady = !prefsRes.error;
+  const pref = new Map((prefsRes.data ?? []).map((p) => [p.user_id as string, p.email_offline as boolean]));
+  const wantsEmail = (userIdOf: string, r: string) => pref.get(userIdOf) ?? (r === "owner" || r === "admin");
+  const myChoice = role ? wantsEmail(userId, role) : false;
+  const alertPeople = (members ?? [])
+    .filter((m) => wantsEmail(m.user_id as string, m.role as string))
+    .map((m) => {
+      const p = m.profiles as unknown as { email: string; full_name: string | null } | null;
+      return p?.full_name ?? p?.email ?? "Someone";
+    });
   // Owners (and staff helping) manage everyone; admins manage editors and contributors.
   const fullControl = role === "owner" || supportMode === "assist";
   const assignable = fullControl ? ["owner", "admin", "editor", "contributor"] : ["editor", "contributor"];
@@ -99,6 +112,38 @@ export default async function SettingsPage(props: PageProps<"/o/[slug]/settings"
               </Select>
               <Button className="w-full">Send invitation</Button>
             </form>
+          )}
+        </Card>
+        <Card>
+          <h2 className="mb-1 text-lg font-semibold">Screen alerts</h2>
+          <p className="text-sm text-muted">
+            When a screen has been offline for 10 minutes, it shows on your home page, and the people below get an email. Another email says
+            when it&apos;s back.
+          </p>
+          {!alertsReady ? (
+            <p className="mt-3 text-sm text-muted">Turning on shortly (a database update is pending).</p>
+          ) : (
+            <>
+              {role && (
+                <form action={setAlertEmail} className="mt-4 flex flex-wrap items-center gap-3">
+                  <input type="hidden" name="slug" value={slug} />
+                  <label className="flex items-center gap-2 text-sm">
+                    <input type="checkbox" name="email_offline" defaultChecked={myChoice} className="h-4 w-4" />
+                    Email me when a screen goes offline
+                  </label>
+                  <Button variant="secondary" className="min-h-9">Save</Button>
+                </form>
+              )}
+              {canManage && (
+                <p className="mt-3 text-xs text-muted">
+                  {alertPeople.length > 0 ? `Getting emails: ${alertPeople.join(", ")}.` : "Nobody gets alert emails right now."} Owners and
+                  admins get them unless they turn them off; anyone else can turn them on here.
+                </p>
+              )}
+              {!emailConfigured() && (
+                <p className="mt-3 text-xs text-amber-200">Alert emails start soon. Until then, offline screens show in the app only.</p>
+              )}
+            </>
           )}
         </Card>
       </div>

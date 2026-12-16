@@ -1,10 +1,13 @@
 // Scheduled every minute by Netlify. Drains the publish queue through the
-// player platform (mock until VNNOX credentials exist).
+// player platform (mock until VNNOX credentials exist), then checks screen
+// health and sends offline alerts.
 import type { Config } from "@netlify/functions";
 import { createClient } from "@supabase/supabase-js";
 import { processPublishQueue } from "../../src/lib/publish/worker";
 import { processPanelRegistry } from "../../src/lib/publish/registry";
 import { createPlayerPlatform } from "../../src/lib/vnnox/index";
+import { processHealthChecks } from "../../src/lib/health/check";
+import { processScreenshots } from "../../src/lib/health/screenshots";
 
 const publishWorker = async () => {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -38,6 +41,21 @@ const publishWorker = async () => {
     if (registry.sent > 0 || registry.linked > 0) console.log("panel-registry", registry);
   } catch (err) {
     console.warn("panel-registry failed", (err as Error).message);
+  }
+
+  // Which screens are online, offline alerts and their emails.
+  try {
+    const health = await processHealthChecks(db, platform);
+    if (health.opened > 0 || health.resolved > 0 || health.emailed > 0) console.log("health", health);
+  } catch (err) {
+    console.warn("health check failed", (err as Error).message);
+  }
+
+  // Snapshots the callback couldn't finish copying, and screens that never answered.
+  try {
+    await processScreenshots(db);
+  } catch (err) {
+    console.warn("screenshots failed", (err as Error).message);
   }
 };
 

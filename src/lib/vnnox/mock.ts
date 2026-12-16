@@ -1,6 +1,8 @@
 import { assertBatch, type PlayerPlatform } from "./adapter";
 import type {
+  BrightnessScheduleEntry,
   EmergencyInput,
+  ScreenScheduleEntry,
   PlayerId,
   PlayerStatus,
   PlayerSummary,
@@ -16,6 +18,8 @@ interface MockPlayer {
   screenOn: boolean;
   program?: PublishProgramInput;
   emergency?: EmergencyInput;
+  screenSchedule?: ScreenScheduleEntry[];
+  brightnessSchedule?: BrightnessScheduleEntry[];
 }
 
 /**
@@ -69,6 +73,17 @@ export class MockPlayerPlatform implements PlayerPlatform {
   async restart(playerIds: PlayerId[]): Promise<void> {
     this.calls.push({ method: "restart", args: playerIds });
     this.each(playerIds, () => undefined);
+  }
+
+  async setScreenSchedule(playerIds: PlayerId[], entries: ScreenScheduleEntry[]): Promise<void> {
+    this.calls.push({ method: "setScreenSchedule", args: { playerIds, entries } });
+    this.each(playerIds, (p) => (p.screenSchedule = entries));
+  }
+
+  async setBrightnessSchedule(playerIds: PlayerId[], entries: BrightnessScheduleEntry[]): Promise<void> {
+    if (entries.some((e) => e.percent < 0 || e.percent > 100)) throw new Error("Brightness must be 0 to 100.");
+    this.calls.push({ method: "setBrightnessSchedule", args: { playerIds, entries } });
+    this.each(playerIds, (p) => (p.brightnessSchedule = entries));
   }
 
   async requestScreenshot(playerId: PlayerId, noticeUrl: string): Promise<void> {

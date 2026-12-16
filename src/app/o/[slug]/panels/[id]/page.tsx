@@ -1,7 +1,8 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { PanelSimulator } from "@/components/panel-simulator";
-import { Button, Card, PageHeader, StatusDot } from "@/components/ui";
+import { Button, Card, Notice, PageHeader, StatusDot } from "@/components/ui";
+import { loadScreenHealth } from "@/lib/health/data";
 import { loadDesignParts, loadPlaylists, loadScheduleRows, loadScreens, rulesForScreen } from "@/lib/content/data";
 import { loadEmergencyState, takeoversFor } from "@/lib/emergency/data";
 import { loadWalls } from "@/lib/publish/walls-db";
@@ -9,6 +10,7 @@ import type { Wall } from "@/lib/schedule/walls";
 import { dayTimeline, describeRule, formatClock, localMoment, zonedToInstant } from "@/lib/schedule/resolve";
 import { loadOrg } from "@/lib/tenant";
 import { sendToScreen } from "../actions";
+import { HealthPanel } from "./health-panel";
 
 const JOB_WORDS: Record<string, string> = {
   queued: "Waiting to send",
@@ -21,7 +23,7 @@ const JOB_WORDS: Record<string, string> = {
 export default async function ScreenPage(props: PageProps<"/o/[slug]/panels/[id]">) {
   const { slug, id } = await props.params;
   const search = await props.searchParams;
-  const { supabase, org, canEdit } = await loadOrg(slug);
+  const { supabase, org, canEdit, canManage } = await loadOrg(slug);
 
   const walls = await loadWalls(supabase, org.id).catch(() => [] as Wall[]);
   const [screens, rows, playlists, { data: jobs }, emergency] = await Promise.all([
@@ -37,6 +39,7 @@ export default async function ScreenPage(props: PageProps<"/o/[slug]/panels/[id]
       .limit(5),
     loadEmergencyState(supabase, org.id),
   ]);
+  const health = await loadScreenHealth(supabase, id);
   const screen = screens.find((s) => s.id === id);
   if (!screen) notFound();
   const [designParts, takeovers] = await Promise.all([
@@ -66,6 +69,8 @@ export default async function ScreenPage(props: PageProps<"/o/[slug]/panels/[id]
         subtitle={`${screen.campus ?? "No campus"} · ${screen.widthPx}×${screen.heightPx}`}
         action={<StatusDot status={screen.status} />}
       />
+      {typeof search.error === "string" && <div className="mb-4"><Notice tone="error">{search.error}</Notice></div>}
+      {typeof search.notice === "string" && <div className="mb-4"><Notice>{search.notice}</Notice></div>}
       <div className="grid gap-6 md:grid-cols-[minmax(0,320px)_minmax(0,1fr)]">
         <div>
           <PanelSimulator
@@ -168,6 +173,19 @@ export default async function ScreenPage(props: PageProps<"/o/[slug]/panels/[id]
               ))}
             </ul>
           </Card>
+
+          <HealthPanel
+            slug={slug}
+            panelId={id}
+            status={screen.status}
+            health={health}
+            canEdit={canEdit}
+            canManage={canManage}
+            timeZone={org.time_zone}
+            drivenByName={driver?.name ?? null}
+            otherScreens={Math.max(0, screens.filter((s) => !s.drivenBy).length - 1)}
+            live={process.env.VNNOX_MODE === "live"}
+          />
         </div>
       </div>
     </>
