@@ -10,8 +10,10 @@ export const metadata = { title: "Create" };
 
 export default async function CreatePage(props: PageProps<"/o/[slug]/create">) {
   const { slug } = await props.params;
+  const search = await props.searchParams;
   const { supabase, org, userId, canEdit, canUpload } = await loadOrg(slug);
 
+  const added = typeof search.added === "string" ? search.added : null;
   const [{ brand, saved }, sizes, { data: rows }] = await Promise.all([
     loadBrand(supabase, org),
     loadCanvasSizes(supabase, org.id),
@@ -23,6 +25,12 @@ export default async function CreatePage(props: PageProps<"/o/[slug]/create">) {
       .limit(60),
   ]);
 
+  // Designs with no picture in the library yet (e.g. just added from a pack).
+  const ids = (rows ?? []).map((d) => d.id);
+  const { data: saved_ } = ids.length
+    ? await supabase.from("media").select("design_id").in("design_id", ids)
+    : { data: [] as { design_id: string }[] };
+  const inLibrary = new Set((saved_ ?? []).map((m) => m.design_id as string));
   const designs: SavedDesign[] = (rows ?? []).map((d) => ({
     id: d.id,
     name: d.name,
@@ -30,6 +38,7 @@ export default async function CreatePage(props: PageProps<"/o/[slug]/create">) {
     doc: d.doc as DesignDoc,
     updatedAt: d.updated_at,
     canChange: canEdit || d.created_by === userId,
+    inLibrary: inLibrary.has(d.id),
   }));
   const paths = designs.flatMap((d) => docPaths(d.doc));
   if (brand.logoPath) paths.push(brand.logoPath);
@@ -51,6 +60,11 @@ export default async function CreatePage(props: PageProps<"/o/[slug]/create">) {
           {canEdit && <ButtonLink href={`/o/${slug}/brand`}>Set up brand kit</ButtonLink>}
         </Card>
       )}
+      {added && (
+        <div className="mb-6">
+          <Notice>The {added === "easter" ? "Easter" : "Christmas"} pack is in Your designs below. Open each one, put in your own times, and save it to send it to the library.</Notice>
+        </div>
+      )}
       {!canUpload && <div className="mb-6"><Notice>You can look around, but making graphics needs a contributor role or higher.</Notice></div>}
       <Gallery
         slug={slug}
@@ -60,6 +74,7 @@ export default async function CreatePage(props: PageProps<"/o/[slug]/create">) {
         urls={urls}
         shelf={shelfFor(org.kind)}
         canCreate={canUpload}
+        timeZone={org.time_zone || "America/New_York"}
       />
     </>
   );

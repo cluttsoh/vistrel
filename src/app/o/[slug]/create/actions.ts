@@ -1,7 +1,14 @@
 "use server";
 
+import { createHash } from "node:crypto";
 import { revalidatePath } from "next/cache";
+import { headers } from "next/headers";
 import { redirect } from "next/navigation";
+import { countdownHtml } from "@/lib/design/countdown-html";
+import { loadBrand, loadCanvasSizes } from "@/lib/design/data";
+import { PACKS, shelfFor, TEMPLATES } from "@/lib/design/templates";
+import type { DesignDoc, FontKey, WidgetLayer } from "@/lib/design/types";
+import { fontFile } from "@/lib/design/widgets";
 import { queueScreenUpdate } from "@/lib/content/data";
 import { checkDoc, ownPath } from "@/lib/design/validate";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -33,7 +40,59 @@ export interface SaveDesignInput {
  * a normal library graphic, so playlists and schedules pick it up unchanged.
  * Saving again replaces the images in place: screens that show them update.
  */
-export async function saveDesign(input: SaveDesignInput): Promise<{ id?: string; error?: string }> {
+const fontCache = new Map<FontKey, string | null>();
+
+/** The widget font as base64, read from our own site's public folder. */
+async function fontBase64(font: FontKey): Promise<string | null> {
+  if (fontCache.has(font)) return fontCache.get(font)!;
+  let out: string | null = null;
+  try {
+    const h = await headers();
+    const host = h.get("x-forwarded-host") ?? h.get("host");
+    const proto = h.get("x-forwarded-proto") ?? (host?.startsWith("localhost") ? "http" : "https");
+    if (host) {
+      const res = await fetch(`${proto}://${host}${fontFile(font)}`);
+      if (res.ok) out = Buffer.from(await res.arrayBuffer()).toString("base64");
+    }
+  } catch {
+    out = null;
+  }
+  if (out) fontCache.set(font, out);
+  return out;
+}
+
+/**
+ * Writes each countdown's little web page for the panel and records it on the
+ * layer. Anything the browser sent in `html` is thrown away first, so a design
+ * can only ever point at a page we wrote into this organization's folder.
+ * Returns false if a page couldn't be stored (the design still saves; the
+ * panel then shows the countdown as it was at save time).
+ */
+async function writeCountdownPages(doc: DesignDoc, orgId: string, timeZone: string): Promise<boolean> {
+  const admin = createAdminClient();
+  let ok = true;
+  for (const l of doc.layers) {
+    if (l.kind !== "widget") continue;
+    delete (l as WidgetLayer).html;
+    if (l.widget !== "countdown" || l.hidden) continue;
+    const html = countdownHtml(l, timeZone, await fontBase64(l.font));
+    if (!html) continue;
+    const body = Buffer.from(html, "utf8");
+    const md5 = createHash("md5").update(body).digest("hex");
+    const path = `${orgId}/widgets/${md5}.html`;
+    const { error } = await admin.storage
+      .from("media")
+      .upload(path, body, { contentType: "text/html", upsert: true, cacheControl: "31536000" });
+    if (error) {
+      ok = false;
+      continue;
+    }
+    l.html = { path, md5, bytes: body.length };
+  }
+  return ok;
+}
+
+export async function saveDesign(input: SaveDesignInput): Promise<{ id?: string; error?: string; warning?: string }> {
   const { supabase, org, userId, canUpload } = await loadOrg(input.slug);
   const admin = createAdminClient();
   const uploaded = input.parts.map((p) => p.storagePath).filter((p) => ownPath(p, org.id));
@@ -48,6 +107,7 @@ export async function saveDesign(input: SaveDesignInput): Promise<{ id?: string;
   const checked = checkDoc(input.doc, org.id, input.width, input.height);
   if (!checked.doc) return fail(checked.error ?? "The design couldn't be read.");
   const name = input.name.trim().slice(0, 120) || "Untitled design";
+  const pagesOk = await writeCountdownPages(checked.doc, org.id, org.time_zone || "America/New_York");
 
   // 1. The design itself (RLS: members create; editors or the maker change it).
   let designId = input.designId;
@@ -133,7 +193,9 @@ export async function saveDesign(input: SaveDesignInput): Promise<{ id?: string;
 
   revalidatePath(`/o/${input.slug}/library`);
   revalidatePath(`/o/${input.slug}/create`);
-  return { id: designId };
+  return pagesOk
+    ? { id: designId }
+    : { id: designId, warning: "Saved. The countdown will tick live on screens after one quick database update; until then it shows the number as of today." };
 }
 
 export async function deleteDesign(formData: FormData) {
@@ -171,4 +233,43 @@ export async function duplicateDesign(formData: FormData) {
   if (error || !data) throw new Error("The copy couldn't be made.");
   revalidatePath(`/o/${slug}/create`);
   redirect(`/o/${slug}/create/${data.id}`);
+}
+
+/**
+ * Adds every design of a seasonal pack to "Your designs" at one screen size,
+ * in the church's colours. They go to the library when each is opened and
+ * saved, after the church puts in its own times.
+ */
+export async function addPack(formData: FormData) {
+  const slug = String(formData.get("slug"));
+  const packId = String(formData.get("pack"));
+  const sizeKey = String(formData.get("size"));
+  const { supabase, org, userId, canUpload } = await loadOrg(slug);
+  if (!canUpload) throw new Error("You don't have permission to make graphics.");
+  const pack = PACKS.find((p) => p.id === packId);
+  if (!pack) throw new Error("That pack doesn't exist.");
+  const [{ brand }, sizes] = await Promise.all([loadBrand(supabase, org), loadCanvasSizes(supabase, org.id)]);
+  const size = sizes.find((s) => s.key === sizeKey) ?? sizes[0];
+  const shelf = shelfFor(org.kind);
+  const templates = TEMPLATES.filter((t) => t.pack === pack.id && t.shelves.includes(shelf));
+  const rows = templates.map((t) => {
+    const doc = t.build(size.width, size.height, brand, { timeZone: org.time_zone || undefined });
+    if (size.partWidths.length > 1) doc.screens = size.partWidths.map((w, i) => ({ width: w, label: size.partLabels[i] }));
+    return {
+      org_id: org.id,
+      name: t.name,
+      template_id: t.id,
+      width_px: size.width,
+      height_px: size.height,
+      parts: size.partWidths.length,
+      doc,
+      created_by: userId,
+    };
+  });
+  if (rows.length) {
+    const { error } = await supabase.from("designs").insert(rows);
+    if (error) throw new Error("The pack couldn't be added. Please try again.");
+  }
+  revalidatePath(`/o/${slug}/create`);
+  redirect(`/o/${slug}/create?added=${pack.id}`);
 }

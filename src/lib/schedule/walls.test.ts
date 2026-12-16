@@ -79,6 +79,6 @@ describe("VNNOX pages for a chained wall", () => {
       { x: "62.5%", y: "0%", width: "37.5%", height: "100%" },
     ]);
     expect(widgets.every((w) => w.duration === 8000)).toBe(true);
-    expect(widgets[1].url).toBe("https://f.test/1.jpg");
+    expect((widgets[1] as { url: string }).url).toBe("https://f.test/1.jpg");
   });
 });

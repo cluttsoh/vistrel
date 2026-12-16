@@ -7,7 +7,20 @@
  * property) so Safari and iPad draw the same picture as Chrome.
  */
 import qrcode from "qrcode-generator";
-import { FONTS, initials, type ArrowLayer, type ArtLayer, type Brand, type DesignDoc, type ImageLayer, type Layer, type Paint, type QrLayer, type ShapeLayer, type TextLayer } from "./types";
+import { FONTS, initials, type ArrowLayer, type ArtLayer, type Brand, type DesignDoc, type ImageLayer, type Layer, type Paint, type QrLayer, type ShapeLayer, type TextLayer, type WidgetLayer } from "./types";
+import {
+  clockText,
+  countdownCells,
+  countdownValue,
+  dateText,
+  fitSize,
+  playerStandInFont,
+  weatherKey,
+  weatherText,
+  widgetLayout,
+  type Rect,
+  type WeatherNow,
+} from "./widgets";
 
 type Ctx = CanvasRenderingContext2D;
 
@@ -23,6 +36,14 @@ export interface RenderAssets {
   images: Map<string, CanvasImageSource & { width: number; height: number }>;
   brand: Pick<Brand, "name" | "logoPath" | "headingFont">;
   noise?: CanvasImageSource;
+  /** what live widgets show: the moment, the church's time zone, today's weather */
+  live?: {
+    now: Date;
+    timeZone: string;
+    weather?: Record<string, WeatherNow>;
+    /** drawing the picture the panel plays: leave out values the player draws on a see-through layer */
+    forPanel?: boolean;
+  };
 }
 
 export function fontString(l: Pick<TextLayer, "font" | "weight" | "italic">, size: number): string {
@@ -331,6 +352,73 @@ function drawImage(ctx: Ctx, l: ImageLayer, assets: RenderAssets) {
 }
 
 // ---------------------------------------------------------------------------
+// Live widgets (see widgets.ts for how the panel keeps them live)
+// ---------------------------------------------------------------------------
+function lineIn(ctx: Ctx, text: string, box: Rect, size: number, font: Pick<TextLayer, "font" | "weight" | "italic">, color: string, spacing = 0) {
+  ctx.font = fontString(font, size);
+  ctx.fillStyle = color;
+  ctx.textBaseline = "middle";
+  // Shrink if the real face runs wider than the rule of thumb allowed.
+  let s = size;
+  for (let i = 0; i < 20 && measure(ctx, text, spacing * s) > box.w; i++) {
+    s *= 0.94;
+    ctx.font = fontString(font, s);
+  }
+  drawTextLine(ctx, text, box.x + box.w / 2, box.y + box.h / 2 + s * 0.04, spacing * s, "center");
+  ctx.textBaseline = "alphabetic";
+}
+
+function drawWidget(ctx: Ctx, l: WidgetLayer, assets: RenderAssets) {
+  const now = assets.live?.now ?? new Date();
+  const tz = assets.live?.timeZone ?? "America/New_York";
+  roundRect(ctx, l, l.radius);
+  ctx.fillStyle = l.plate;
+  ctx.fill();
+  if (l.border) {
+    const bw = Math.max(1, Math.min(l.w, l.h) * 0.012);
+    roundRect(ctx, { x: l.x + bw * 2, y: l.y + bw * 2, w: l.w - bw * 4, h: l.h - bw * 4 }, Math.max(0, l.radius - bw * 2));
+    ctx.lineWidth = bw;
+    ctx.strokeStyle = l.border;
+    ctx.stroke();
+  }
+  const lay = widgetLayout(l);
+  if (lay.label) {
+    const text = l.label.toUpperCase();
+    lineIn(ctx, text, lay.label, lay.labelSize, { font: "inter", weight: 700 }, l.labelColor, 0.22);
+  }
+  const body = { font: l.font, weight: l.weight };
+  if (l.widget === "clock") {
+    const face = { font: playerStandInFont(l.font), weight: l.weight >= 600 ? 700 : 400 };
+    const t = clockText(now, tz, l.hour12 !== false);
+    lineIn(ctx, t, lay.rows[0], fitSize(lay.rows[0], t.length), face, l.valueColor);
+    if (lay.rows[1]) {
+      const d = dateText(now, tz);
+      lineIn(ctx, d, lay.rows[1], fitSize(lay.rows[1], d.length, 0.62), face, l.labelColor);
+    }
+  } else if (l.widget === "weather") {
+    // The player's weather layer has no background of its own, so the saved picture leaves the space clear.
+    if (assets.live?.forPanel && l.lat != null && l.lon != null) return;
+    const face = { font: playerStandInFont(l.font), weight: l.weight >= 600 ? 700 : 400 };
+    const w = assets.live?.weather?.[weatherKey(l)];
+    const t = weatherText(w, l.unit);
+    lineIn(ctx, t, lay.value, fitSize(lay.value, t.length), face, l.valueColor);
+  } else {
+    const v = countdownValue(l, now, tz);
+    if (v.kind === "text") {
+      lineIn(ctx, v.text, lay.value, fitSize(lay.value, v.text.length, 0.7), body, l.valueColor);
+    } else {
+      const cells = countdownCells(lay.value, v.cells.length);
+      const numSize = Math.min(...cells.map((c, i) => fitSize(c.num, Math.max(2, v.cells[i].n.length), 0.92)));
+      const unitSize = Math.min(...cells.map((c, i) => fitSize(c.unit, v.cells[i].unit.length + 2, 0.62)));
+      cells.forEach((c, i) => {
+        lineIn(ctx, v.cells[i].n, c.num, numSize, body, l.valueColor);
+        lineIn(ctx, v.cells[i].unit.toUpperCase(), c.unit, unitSize, { font: "inter", weight: 700 }, l.labelColor, 0.18);
+      });
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Scenery
 // ---------------------------------------------------------------------------
 function seeded(seed: string) {
@@ -483,6 +571,119 @@ function drawArt(ctx: Ctx, l: ArtLayer) {
       }
       break;
     }
+    case "bokeh": {
+      // Soft out-of-focus lights, like a lit room behind the lens.
+      const n = Math.max(6, Math.round((l.w * l.h) / 95000));
+      const s = Math.min(l.w, l.h);
+      for (let i = 0; i < n; i++) {
+        const x = l.x + rand() * l.w;
+        const y = l.y + rand() * l.h;
+        const r = s * (0.025 + rand() * 0.065);
+        const col = c(Math.floor(rand() * Math.max(1, l.colors.length)));
+        const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+        const a = 0.12 + rand() * 0.26;
+        g.addColorStop(0, withAlpha(col, a));
+        g.addColorStop(0.7, withAlpha(col, a * 0.75));
+        g.addColorStop(0.92, withAlpha(col, a * 0.95));
+        g.addColorStop(1, withAlpha(col, 0));
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(x, y, r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      break;
+    }
+    case "garland": {
+      // Evergreen boughs swagged across the top, with warm bulbs.
+      const s = l.w / 1080;
+      const swags = Math.max(2, Math.round(l.w / 560));
+      const sw = l.w / swags;
+      const depth = Math.min(l.h * 0.55, sw * 0.22);
+      const at = (t: number) => {
+        const k = (t * swags) % 1;
+        return l.y + l.h * 0.18 + Math.sin(k * Math.PI) * depth;
+      };
+      for (let pass = 0; pass < 3; pass++) {
+        const col = c(pass === 0 ? 0 : pass === 1 ? 1 : 0);
+        const steps = Math.round(l.w / (6 * s));
+        for (let i = 0; i <= steps; i++) {
+          const t = i / steps;
+          const cx = l.x + t * l.w;
+          const cy = at(t) + (rand() - 0.5) * 14 * s;
+          const len = (26 + rand() * 30) * s * (pass === 2 ? 0.7 : 1);
+          const a = (rand() - 0.5) * Math.PI * 1.6 + Math.PI / 2;
+          ctx.strokeStyle = withAlpha(col, pass === 2 ? 0.9 : 0.75);
+          ctx.lineWidth = (3 + rand() * 3) * s;
+          ctx.lineCap = "round";
+          ctx.beginPath();
+          ctx.moveTo(cx, cy);
+          ctx.lineTo(cx + Math.cos(a) * len, cy + Math.sin(a) * len);
+          ctx.stroke();
+        }
+      }
+      const bulbs = swags * 7;
+      for (let i = 0; i < bulbs; i++) {
+        const t = (i + 0.5) / bulbs;
+        const bx = l.x + t * l.w;
+        const by = at(t) + 10 * s;
+        const r = 9 * s;
+        const col = c(2);
+        const halo = ctx.createRadialGradient(bx, by, 0, bx, by, r * 6);
+        halo.addColorStop(0, withAlpha(col, 0.55));
+        halo.addColorStop(1, withAlpha(col, 0));
+        ctx.fillStyle = halo;
+        ctx.fillRect(bx - r * 6, by - r * 6, r * 12, r * 12);
+        ctx.fillStyle = "#FFF6DF";
+        ctx.beginPath();
+        ctx.arc(bx, by, r * 0.75, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      break;
+    }
+    case "blossom": {
+      // A flowering branch reaching in from the top corners.
+      const s = Math.min(l.w, l.h * 3.6) / 1080;
+      const branch = (x0: number, y0: number, dir: number) => {
+        ctx.strokeStyle = c(0);
+        ctx.lineCap = "round";
+        let x = x0;
+        let y = y0;
+        let a = dir > 0 ? 0.35 : Math.PI - 0.35;
+        const flowers: [number, number][] = [];
+        for (let i = 0; i < 13; i++) {
+          const len = (38 + rand() * 22) * s;
+          const nx = x + Math.cos(a) * len;
+          const ny = y + Math.sin(a) * len;
+          ctx.lineWidth = Math.max(1, (14 - i) * 1.6 * s);
+          ctx.beginPath();
+          ctx.moveTo(x, y);
+          ctx.lineTo(nx, ny);
+          ctx.stroke();
+          if (i > 2) flowers.push([nx + (rand() - 0.5) * 50 * s, ny + (rand() - 0.5) * 50 * s]);
+          if (i > 4 && rand() > 0.4) flowers.push([nx + (rand() - 0.5) * 40 * s, ny + 20 * s]);
+          x = nx;
+          y = ny;
+          a += (rand() - 0.4) * 0.35 * (dir > 0 ? 1 : -1);
+        }
+        for (const [fx, fy] of flowers) {
+          const r = (20 + rand() * 16) * s;
+          for (let p = 0; p < 5; p++) {
+            const pa = (p / 5) * Math.PI * 2 + rand();
+            ctx.fillStyle = withAlpha(c(1), 0.9);
+            ctx.beginPath();
+            ctx.ellipse(fx + Math.cos(pa) * r * 0.55, fy + Math.sin(pa) * r * 0.55, r * 0.55, r * 0.38, pa, 0, Math.PI * 2);
+            ctx.fill();
+          }
+          ctx.fillStyle = c(2);
+          ctx.beginPath();
+          ctx.arc(fx, fy, r * 0.22, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      };
+      branch(l.x - 10 * s, l.y + l.h * 0.12, 1);
+      branch(l.x + l.w + 10 * s, l.y + l.h * 0.3, -1);
+      break;
+    }
     case "cross": {
       const s = Math.min(l.w, l.h);
       const cx = l.x + l.w / 2;
@@ -577,7 +778,7 @@ export function renderDoc(ctx: Ctx, doc: DesignDoc, assets: RenderAssets, opts: 
     ctx.save();
     ctx.globalAlpha = l.opacity ?? 1;
     const box = layerBox(ctx, l);
-    if (l.rotation) {
+    if (l.rotation && l.kind !== "widget") {
       ctx.translate(box.x + box.w / 2, box.y + box.h / 2);
       ctx.rotate((l.rotation * Math.PI) / 180);
       ctx.translate(-(box.x + box.w / 2), -(box.y + box.h / 2));
@@ -603,6 +804,9 @@ export function renderDoc(ctx: Ctx, doc: DesignDoc, assets: RenderAssets, opts: 
         break;
       case "art":
         drawArt(ctx, l);
+        break;
+      case "widget":
+        drawWidget(ctx, l, assets);
         break;
     }
     ctx.restore();

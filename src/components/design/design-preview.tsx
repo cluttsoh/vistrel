@@ -14,10 +14,12 @@ interface Props {
   ready: boolean;
   className?: string;
   label?: string;
+  /** for live widgets: the church's time zone */
+  timeZone?: string;
 }
 
 /** A small, sharp, read-only drawing of a design (gallery cards, brand preview). */
-export function DesignPreview({ doc, brand, images, width, ready, className = "", label }: Props) {
+export function DesignPreview({ doc, brand, images, width, ready, className = "", label, timeZone }: Props) {
   const ref = useRef<HTMLCanvasElement>(null);
   const height = Math.round((width * doc.height) / doc.width);
 
@@ -29,8 +31,8 @@ export function DesignPreview({ doc, brand, images, width, ready, className = ""
     c.height = Math.round(height * dpr);
     const ctx = c.getContext("2d");
     if (!ctx) return;
-    renderDoc(ctx, doc, { images, brand, noise: grainTile() }, { scale: (width * dpr) / doc.width });
-  }, [doc, brand, images, width, height, ready]);
+    renderDoc(ctx, doc, { images, brand, noise: grainTile(), live: timeZone ? { now: new Date(), timeZone } : undefined }, { scale: (width * dpr) / doc.width });
+  }, [doc, brand, images, width, height, ready, timeZone]);
 
   return (
     <canvas

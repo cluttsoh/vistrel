@@ -5,8 +5,11 @@
 //   POST /v2/player/emergency-program/page    "Single-Page Emergency Insertion"
 // Kept free of I/O so it can be unit tested without the network.
 
+import { gmtLabel, WEEK_NAMES } from "../design/widgets";
 import {
   PlayerPlatformError,
+  type MediaAsset,
+  type Overlay,
   type EmergencyInput,
   type ProgramSlide,
   type ProgramWindow,
@@ -40,11 +43,76 @@ export interface VnnoxMediaWidget {
   inAnimation: { type: string; duration: number };
 }
 
+type VnnoxLayout = { x: string; y: string; width: string; height: string };
+
+/** DRAWN_DIGITAL_CLOCK: the player keeps time itself. */
+export interface VnnoxClockWidget {
+  name: string;
+  type: "DRAWN_DIGITAL_CLOCK";
+  zIndex: number;
+  duration: number;
+  layout: VnnoxLayout;
+  zone: string;
+  gmt: string;
+  regular: string;
+  weekTemplates: string[];
+  suffixTemplates: string[];
+  textColor: string;
+  fontSize: number;
+  fontFamily: string[];
+  fontStyle: "BOLD" | "NORMAL";
+  fontIsUnderline: false;
+  backgroundColor: string;
+  shadowEnable: false;
+}
+
+/** WEATHER: the player fetches it from NovaStar's weather service. */
+export interface VnnoxWeatherWidget {
+  name: string;
+  type: "WEATHER";
+  zIndex: number;
+  duration: number;
+  layout: VnnoxLayout;
+  lang: "en";
+  address: string;
+  latitude: number;
+  longitude: number;
+  width: number;
+  height: number;
+  refreshPeriod: number;
+  fontSize: number;
+  bold: boolean;
+  italic: false;
+  underline: false;
+  color: string;
+  tempUnit: 0 | 1;
+  unitSymbol: 0 | 1;
+  weatherEnable: boolean;
+  tempEnable: boolean;
+  windEnable: boolean;
+  humidEnable: boolean;
+  currentTempEnable: boolean;
+  isShowInOneLine: boolean;
+}
+
+/** HTML with an offline copy: our countdown page, downloaded once. */
+export interface VnnoxHtmlWidget {
+  name: string;
+  type: "HTML";
+  zIndex: number;
+  duration: number;
+  layout: VnnoxLayout;
+  url: string;
+  offline: { url: string; size: number; md5: string };
+}
+
+export type VnnoxWidget = VnnoxMediaWidget | VnnoxClockWidget | VnnoxWeatherWidget | VnnoxHtmlWidget;
+
 export interface VnnoxPage {
   name: string;
   /** Empty or missing = loops all day, every day. */
   schedules?: VnnoxSchedule[];
-  widgets: VnnoxMediaWidget[];
+  widgets: VnnoxWidget[];
 }
 
 export interface VnnoxNormalProgramBody {
@@ -101,14 +169,96 @@ function pct(part: number, whole: number): string {
  * wall, one picture per screen side by side (same duration, so they change
  * together).
  */
-export function widgetsForSlide(slide: ProgramSlide, name: string, canvasWidthPx: number): VnnoxMediaWidget[] {
-  if (!slide.tiles || slide.tiles.length === 0) return [widgetForSlide(slide, name)];
+export function widgetsForSlide(slide: ProgramSlide, name: string, canvasWidthPx: number, at: Date = new Date()): VnnoxWidget[] {
+  if (!slide.tiles || slide.tiles.length === 0) {
+    const base = widgetForSlide(slide, name);
+    return [base, ...overlayWidgets(slide.media, { xPx: 0, widthPx: canvasWidthPx }, canvasWidthPx, name, base.duration, at)];
+  }
   const duration = Math.round(slide.durationSeconds * 1000);
-  return slide.tiles.map((tile, i) => ({
-    ...widgetForSlide({ ...slide, media: tile.media, tiles: undefined }, `${name} · ${i + 1}`.slice(0, 100)),
-    duration,
-    layout: { x: pct(tile.xPx, canvasWidthPx), y: "0%", width: pct(tile.widthPx, canvasWidthPx), height: "100%" },
-  }));
+  return slide.tiles.flatMap((tile, i) => [
+    {
+      ...widgetForSlide({ ...slide, media: tile.media, tiles: undefined }, `${name} · ${i + 1}`.slice(0, 100)),
+      duration,
+      layout: { x: pct(tile.xPx, canvasWidthPx), y: "0%", width: pct(tile.widthPx, canvasWidthPx), height: "100%" },
+    },
+    ...overlayWidgets(tile.media, tile, canvasWidthPx, `${name} · ${i + 1}`, duration, at),
+  ]);
+}
+
+const SANS = ["Roboto", "Noto Sans", "sans-serif"];
+const SERIF = ["Noto Serif", "Georgia", "serif"];
+
+/**
+ * The live values over one picture, placed on the page. The picture sits at
+ * `place` (pixels across the canvas) and fills the full height.
+ */
+export function overlayWidgets(
+  media: MediaAsset,
+  place: { xPx: number; widthPx: number },
+  canvasWidthPx: number,
+  name: string,
+  duration: number,
+  at: Date = new Date(),
+): VnnoxWidget[] {
+  return (media.overlays ?? []).map((o: Overlay, i) => {
+    const layout: VnnoxLayout = {
+      x: pct(place.xPx + o.box.x * place.widthPx, canvasWidthPx),
+      y: pct(o.box.y, 1),
+      width: pct(o.box.w * place.widthPx, canvasWidthPx),
+      height: pct(o.box.h, 1),
+    };
+    const common = { name: `${name} · live ${i + 1}`.slice(0, 100), zIndex: 2 + i, duration, layout };
+    if (o.kind === "clock") {
+      return {
+        ...common,
+        type: "DRAWN_DIGITAL_CLOCK",
+        zone: o.timeZone,
+        gmt: gmtLabel(at, o.timeZone),
+        regular: o.format,
+        weekTemplates: WEEK_NAMES,
+        suffixTemplates: ["AM", "PM"],
+        textColor: o.color,
+        fontSize: o.fontSizePx,
+        fontFamily: o.serif ? SERIF : SANS,
+        fontStyle: o.bold ? "BOLD" : "NORMAL",
+        fontIsUnderline: false,
+        backgroundColor: o.background,
+        shadowEnable: false,
+      } satisfies VnnoxClockWidget;
+    }
+    if (o.kind === "weather") {
+      return {
+        ...common,
+        type: "WEATHER",
+        lang: "en",
+        address: o.place || `${o.lat.toFixed(3)}, ${o.lon.toFixed(3)}`,
+        latitude: o.lat,
+        longitude: o.lon,
+        width: Math.round(o.box.w * place.widthPx),
+        height: Math.round(o.box.h * media.heightPx || o.fontSizePx * 2),
+        refreshPeriod: 600000,
+        fontSize: o.fontSizePx,
+        bold: o.bold,
+        italic: false,
+        underline: false,
+        color: o.color,
+        tempUnit: o.fahrenheit ? 1 : 0,
+        unitSymbol: o.fahrenheit ? 1 : 0,
+        weatherEnable: true,
+        tempEnable: false,
+        windEnable: false,
+        humidEnable: false,
+        currentTempEnable: true,
+        isShowInOneLine: true,
+      } satisfies VnnoxWeatherWidget;
+    }
+    return {
+      ...common,
+      type: "HTML",
+      url: o.url,
+      offline: { url: o.url, size: o.sizeBytes, md5: o.md5.toLowerCase() },
+    } satisfies VnnoxHtmlWidget;
+  });
 }
 
 /** One page per slide: widgets on one page are layers, not a sequence. */

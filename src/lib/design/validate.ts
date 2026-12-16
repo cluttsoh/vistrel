@@ -1,6 +1,6 @@
 import type { DesignDoc } from "./types";
 
-const KINDS = new Set(["text", "shape", "glow", "arrow", "image", "qr", "art"]);
+const KINDS = new Set(["text", "shape", "glow", "arrow", "image", "qr", "art", "widget"]);
 const MAX_BYTES = 1_000_000;
 
 /**

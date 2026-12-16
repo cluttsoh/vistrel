@@ -8,6 +8,8 @@ import { Button, Notice } from "@/components/ui";
 import { md5Of } from "@/lib/content/md5";
 import { darken, lighten, mix } from "@/lib/design/color";
 import { layerBox, renderDoc, type Box } from "@/lib/design/render";
+import { makeWidget, platePresets } from "@/lib/design/widget-presets";
+import { weatherKey, wallToInstant, type WeatherNow } from "@/lib/design/widgets";
 import {
   docPaths,
   FONT_KEYS,
@@ -19,6 +21,8 @@ import {
   type Layer,
   type Paint,
   type TextLayer,
+  type WidgetKind,
+  type WidgetLayer,
 } from "@/lib/design/types";
 import { createClient } from "@/lib/supabase/client";
 import { saveDesign } from "../actions";
@@ -33,6 +37,7 @@ export interface LibraryPicture {
 interface Props {
   slug: string;
   orgId: string;
+  timeZone: string;
   brand: Brand;
   initialDoc: DesignDoc;
   initialName: string;
@@ -139,7 +144,7 @@ function arrowLabel(d: number) {
 
 const ARROW_GLYPH: Record<number, string> = { 315: "↖", 0: "↑", 45: "↗", 270: "←", 90: "→", 225: "↙", 180: "↓", 135: "↘" };
 
-export function Editor({ slug, orgId, brand, initialDoc, initialName, designId: initialId, templateId, canSave, canOverwrite, pictures, urls }: Props) {
+export function Editor({ slug, orgId, timeZone, brand, initialDoc, initialName, designId: initialId, templateId, canSave, canOverwrite, pictures, urls }: Props) {
   const router = useRouter();
   const fontsReady = useFontsReady();
   const images = usePictures(urls);
@@ -179,6 +184,35 @@ export function Editor({ slug, orgId, brand, initialDoc, initialName, designId: 
 
   const layer = doc.layers.find((l) => l.id === selected) ?? null;
 
+  // ---- live widgets ------------------------------------------------------
+  const ticking = doc.layers.some((l) => l.kind === "widget" && !l.hidden && l.widget !== "weather");
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    if (!ticking) return;
+    const t = setInterval(() => setNow(new Date()), 1000);
+    return () => clearInterval(t);
+  }, [ticking]);
+  const weatherSpots = [...new Set(doc.layers.filter((l): l is WidgetLayer => l.kind === "widget" && l.widget === "weather" && l.lat != null && l.lon != null).map(weatherKey))].join("|");
+  const [weather, setWeather] = useState<Record<string, WeatherNow>>({});
+  useEffect(() => {
+    if (!weatherSpots) return;
+    let live = true;
+    for (const key of weatherSpots.split("|")) {
+      const [lat, lon, unit] = key.split(",");
+      // Open-Meteo: free, no key. Only for the editor's preview; the panel gets its own.
+      fetch(`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,weather_code&temperature_unit=${unit === "C" ? "celsius" : "fahrenheit"}`)
+        .then((r) => (r.ok ? r.json() : null))
+        .then((j) => {
+          const c = j?.current;
+          if (live && c && typeof c.temperature_2m === "number") setWeather((w) => ({ ...w, [key]: { temp: c.temperature_2m, code: Number(c.weather_code) || 0 } }));
+        })
+        .catch(() => null);
+    }
+    return () => {
+      live = false;
+    };
+  }, [weatherSpots]);
+
   // ---- stage sizing ------------------------------------------------------
   const stageWrap = useRef<HTMLDivElement>(null);
   const [avail, setAvail] = useState({ w: 600, h: 720 });
@@ -209,8 +243,8 @@ export function Editor({ slug, orgId, brand, initialDoc, initialName, designId: 
     c.height = Math.round(dispH * dpr);
     const ctx = c.getContext("2d");
     if (!ctx) return;
-    renderDoc(ctx, doc, { images, brand, noise: grainTile() }, { scale: scale * dpr });
-  }, [doc, images, brand, fontsReady, dispW, dispH, scale]);
+    renderDoc(ctx, doc, { images, brand, noise: grainTile(), live: { now, timeZone, weather } }, { scale: scale * dpr });
+  }, [doc, images, brand, fontsReady, dispW, dispH, scale, now, timeZone, weather]);
 
   const boxOf = useCallback(
     (l: Layer): Box => {
@@ -357,6 +391,23 @@ export function Editor({ slug, orgId, brand, initialDoc, initialName, designId: 
     glow: () => addLayer({ id: newId(), kind: "glow", name: "Glow", color: brand.secondary, strength: 0.45, ...centred(900 * k, 900 * k) }),
     logo: () => addLayer({ id: newId(), kind: "image", name: "Logo", src: { type: "logo" }, fit: "contain", monogramColor: brand.light, ...centred(220 * k, 220 * k) }),
     qr: () => addLayer({ id: newId(), kind: "qr", name: "QR code", value: "https://", color: brand.dark, background: "#FFFFFF", ...centred(380 * k, 380 * k) }),
+    widget: (kind: WidgetKind) => {
+      const size = kind === "countdown" ? [760, 330] : kind === "clock" ? [640, 300] : [640, 260];
+      addLayer(makeWidget(kind, centred(size[0] * k, size[1] * k), brand, timeZone));
+    },
+    /** A QR code on a card with a line telling people what it does. */
+    qrCard: () => {
+      const card = centred(560 * k, 720 * k);
+      const plate = darken(brand.primary, 0.55);
+      const layers: Layer[] = [
+        { id: newId(), kind: "shape", name: "QR card", shape: "rect", fill: { kind: "solid", color: plate }, radius: 40 * k, stroke: { color: mix(brand.secondary, plate, 0.35), width: 3 * k }, ...card },
+        { id: newId(), kind: "qr", name: "QR code", value: "https://", color: darken(brand.primary, 0.6), background: brand.light, x: card.x + 80 * k, y: card.y + 70 * k, w: 400 * k, h: 400 * k },
+        { id: newId(), kind: "text", name: "QR caption", text: "Scan to give", font: brand.headingFont, weight: 600, size: 62 * k, lineHeight: 1.05, align: "center", color: brand.light, x: card.x + 40 * k, y: card.y + 515 * k, w: 480 * k, h: 62 * k },
+        { id: newId(), kind: "text", name: "QR hint", text: "Point your phone camera here", font: brand.bodyFont, weight: 500, size: 30 * k, lineHeight: 1.2, align: "center", color: brand.accent, x: card.x + 40 * k, y: card.y + 605 * k, w: 480 * k, h: 30 * k },
+      ];
+      commit((d) => ({ ...d, layers: [...d.layers, ...layers] }));
+      setSelected(layers[1].id);
+    },
     art: (art: ArtLayer["art"]) => {
       const colors: Record<ArtLayer["art"], string[]> = {
         mountains: ["#2B2F33", "#1E2226", "#141619"],
@@ -369,13 +420,18 @@ export function Editor({ slug, orgId, brand, initialDoc, initialName, designId: 
         cross: [brand.light],
         dots: [lighten(brand.secondary, 0.3)],
         hazard: ["rgba(255,184,35,0.9)"],
+        bokeh: ["#FFD08A", "#FFB45A", "#FFF1D0"],
+        garland: ["#1F4A32", "#2E6B45", "#FFC46B"],
+        blossom: ["#5A3A2A", "#FBE3EA", "#F2C14E"],
       };
       const tall = art === "candle" || art === "cross";
       const box = tall
         ? centred(art === "candle" ? 460 * k : 160 * k, art === "candle" ? 700 * k : 300 * k)
         : art === "hazard"
           ? { x: 0, y: H - 80 * k, w: W, h: 80 * k }
-          : art === "rays" || art === "snow" || art === "stars"
+          : art === "garland"
+          ? { x: 0, y: 0, w: W, h: H * 0.2 }
+          : art === "rays" || art === "snow" || art === "stars" || art === "bokeh" || art === "blossom"
           ? { x: 0, y: 0, w: W, h: H }
           : { x: 0, y: H * 0.6, w: W, h: H * 0.4 };
       addLayer({ id: newId(), kind: "art", name: art[0].toUpperCase() + art.slice(1), art, colors: colors[art], ...box });
@@ -450,7 +506,7 @@ export function Editor({ slug, orgId, brand, initialDoc, initialName, designId: 
       full.height = H;
       const ctx = full.getContext("2d");
       if (!ctx) throw new Error("This browser can't draw the design.");
-      renderDoc(ctx, doc, { images: pics, brand, noise: grainTile() }, { scale: 1 });
+      renderDoc(ctx, doc, { images: pics, brand, noise: grainTile(), live: { now: new Date(), timeZone, weather, forPanel: true } }, { scale: 1 });
 
       const screens = doc.screens && doc.screens.length > 1 ? doc.screens : [{ width: W, label: "Screen" }];
       const supabase = createClient();
@@ -489,7 +545,11 @@ export function Editor({ slug, orgId, brand, initialDoc, initialName, designId: 
       setSavedDoc(doc);
       setSavedName(asCopy && designId ? `Copy of ${name}` : name);
       if (asCopy && designId) setName(`Copy of ${name}`);
-      setStatus({ tone: "info", text: screens.length > 1 ? `Saved ${screens.length} images to your library.` : "Saved to your library.", link: true });
+      setStatus(
+        res.warning
+          ? { tone: "warn", text: res.warning, link: true }
+          : { tone: "info", text: screens.length > 1 ? `Saved ${screens.length} images to your library.` : "Saved to your library.", link: true },
+      );
       if (res.id !== designId) {
         setDesignId(res.id);
         router.replace(`/o/${slug}/create/${res.id}`, { scroll: false });
@@ -569,6 +629,13 @@ export function Editor({ slug, orgId, brand, initialDoc, initialName, designId: 
               <Tool onClick={add.circle}>Circle</Tool>
               <Tool onClick={add.glow}>Glow</Tool>
             </div>
+            <p className="mt-4 text-xs font-medium text-silver">Live on the screen</p>
+            <div className="mt-2 grid grid-cols-3 gap-2 lg:grid-cols-2">
+              <Tool onClick={() => add.widget("countdown")}>Countdown</Tool>
+              <Tool onClick={() => add.widget("clock")}>Clock</Tool>
+              <Tool onClick={() => add.widget("weather")}>Weather</Tool>
+              <Tool onClick={add.qrCard}>QR card</Tool>
+            </div>
             <label className="mt-3 block text-xs text-muted">
               Scenery
               <select
@@ -587,6 +654,9 @@ export function Editor({ slug, orgId, brand, initialDoc, initialName, designId: 
                 <option value="cross">Cross</option>
                 <option value="dots">Dot pattern</option>
                 <option value="hazard">Warning stripes</option>
+                <option value="bokeh">Soft lights</option>
+                <option value="garland">Evergreen garland</option>
+                <option value="blossom">Spring blossoms</option>
               </select>
             </label>
           </Panel>
@@ -655,10 +725,10 @@ export function Editor({ slug, orgId, brand, initialDoc, initialName, designId: 
                   {!layer.locked && (
                     <>
                       <span data-handle="se" className="absolute -bottom-2.5 -right-2.5 h-5 w-5 cursor-nwse-resize rounded-full border-2 border-cyan bg-midnight" />
-                      {(layer.kind === "text" || layer.kind === "shape" || layer.kind === "art") && (
+                      {(layer.kind === "text" || layer.kind === "shape" || layer.kind === "art" || layer.kind === "widget") && (
                         <span data-handle="e" className="absolute -right-2 top-1/2 h-8 w-4 -translate-y-1/2 cursor-ew-resize rounded-full border-2 border-cyan bg-midnight" />
                       )}
-                      {(layer.kind === "shape" || layer.kind === "art") && (
+                      {(layer.kind === "shape" || layer.kind === "art" || layer.kind === "widget") && (
                         <span data-handle="s" className="absolute -bottom-2 left-1/2 h-4 w-8 -translate-x-1/2 cursor-ns-resize rounded-full border-2 border-cyan bg-midnight" />
                       )}
                     </>
@@ -683,6 +753,8 @@ export function Editor({ slug, orgId, brand, initialDoc, initialName, designId: 
               onForward={() => moveLayer(layer.id, 1)}
               onBack={() => moveLayer(layer.id, -1)}
               onPickPicture={() => setPicker("layer")}
+              timeZone={timeZone}
+              now={now}
             />
           ) : (
             <Panel title="Background">
@@ -863,14 +935,18 @@ interface InspectorProps {
   onForward: () => void;
   onBack: () => void;
   onPickPicture: () => void;
+  timeZone: string;
+  now: Date;
 }
 
-function LayerInspector({ layer: l, brand, swatches, update, onDelete, onDuplicate, onForward, onBack, onPickPicture }: InspectorProps) {
-  const title = { text: "Text", shape: "Shape", glow: "Glow", arrow: "Arrow", image: l.kind === "image" && l.src.type === "logo" ? "Logo" : "Picture", qr: "QR code", art: "Scenery" }[l.kind];
+function LayerInspector({ layer: l, brand, swatches, update, onDelete, onDuplicate, onForward, onBack, onPickPicture, timeZone, now }: InspectorProps) {
+  const widgetTitle = l.kind === "widget" ? { clock: "Clock", countdown: "Countdown", weather: "Weather" }[l.widget] : "";
+  const title = { text: "Text", shape: "Shape", glow: "Glow", arrow: "Arrow", image: l.kind === "image" && l.src.type === "logo" ? "Logo" : "Picture", qr: "QR code", art: "Scenery", widget: widgetTitle }[l.kind];
   return (
     <Panel title={title}>
       <div className="space-y-4">
         {l.kind === "text" && <TextControls l={l} swatches={swatches} update={update} />}
+        {l.kind === "widget" && <WidgetControls l={l} brand={brand} swatches={swatches} update={update} timeZone={timeZone} now={now} />}
 
         {l.kind === "arrow" && (
           <>
@@ -969,7 +1045,7 @@ function LayerInspector({ layer: l, brand, swatches, update, onDelete, onDuplica
 
         <div className="space-y-3 border-t border-line pt-4">
           <Range label="See-through" min={0.05} max={1} step={0.05} value={l.opacity ?? 1} onChange={(v) => update({ opacity: v }, "opacity")} format={(v) => `${Math.round(v * 100)}%`} />
-          <Range label="Tilt" min={-45} max={45} step={1} value={l.rotation ?? 0} onChange={(v) => update({ rotation: v }, "rotation")} format={(v) => `${v}°`} />
+          {l.kind !== "widget" && <Range label="Tilt" min={-45} max={45} step={1} value={l.rotation ?? 0} onChange={(v) => update({ rotation: v }, "rotation")} format={(v) => `${v}°`} />}
         </div>
         <div className="flex flex-wrap gap-2 border-t border-line pt-4">
           <Button variant="secondary" className="min-h-9 px-3 text-xs" onClick={onForward}>Forward</Button>
@@ -980,6 +1056,155 @@ function LayerInspector({ layer: l, brand, swatches, update, onDelete, onDuplica
         </div>
       </div>
     </Panel>
+  );
+}
+
+const inputCls = "mt-1 min-h-10 w-full rounded-lg border border-line bg-midnight px-2 text-sm text-snow focus:border-cloud focus:outline-none";
+
+interface Place {
+  name: string;
+  lat: number;
+  lon: number;
+}
+
+function WidgetControls({ l, brand, swatches, update, timeZone, now }: { l: WidgetLayer; brand: Brand; swatches: string[]; update: InspectorProps["update"]; timeZone: string; now: Date }) {
+  const [query, setQuery] = useState(l.place ?? "");
+  const [places, setPlaces] = useState<Place[] | null>(null);
+  const [searching, setSearching] = useState(false);
+  const presets = useMemo(() => platePresets(brand), [brand]);
+  const playerFont = l.widget !== "countdown";
+
+  async function findPlace() {
+    if (query.trim().length < 2) return;
+    setSearching(true);
+    try {
+      const r = await fetch(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(query.trim())}&count=6&language=en&format=json&countryCode=US`);
+      const j = r.ok ? await r.json() : null;
+      setPlaces(
+        ((j?.results ?? []) as { name: string; admin1?: string; latitude: number; longitude: number }[]).map((p) => ({
+          name: [p.name, p.admin1].filter(Boolean).join(", "),
+          lat: p.latitude,
+          lon: p.longitude,
+        })),
+      );
+    } catch {
+      setPlaces([]);
+    } finally {
+      setSearching(false);
+    }
+  }
+
+  const target = l.target ? wallToInstant(l.target, timeZone) : null;
+  return (
+    <>
+      <p className="rounded-lg bg-cloud/10 p-3 text-xs leading-relaxed text-silver">
+        {l.widget === "clock" && "Keeps time on the screen itself, even if the internet drops. The numbers use the screen's own clean font."}
+        {l.widget === "weather" && "The screen fetches the weather every 10 minutes from NovaStar's weather service, in the screen's own font."}
+        {l.widget === "countdown" && "Counts down live on the screen in your chosen font, and switches to your message when the moment arrives."}
+      </p>
+      <label className="block text-xs text-muted">
+        Label above
+        <input value={l.label} maxLength={40} onChange={(e) => update({ label: e.target.value }, "label")} placeholder="Leave empty for none" className={inputCls} />
+      </label>
+
+      {l.widget === "countdown" && (
+        <>
+          <label className="block text-xs text-muted">
+            Counting down to
+            <input type="datetime-local" value={l.target ?? ""} onChange={(e) => update({ target: e.target.value }, "target")} className={inputCls} />
+          </label>
+          {target && target.getTime() < now.getTime() && <p className="text-xs text-amber-300">That moment has passed, so the screen shows your message.</p>}
+          <Seg label="Show" value={l.units ?? "days"} onChange={(v) => update({ units: v })} options={[{ value: "days", label: "Days to go" }, { value: "dhm", label: "Days, hours, minutes" }]} />
+          <label className="block text-xs text-muted">
+            When it arrives, show
+            <input value={l.done ?? ""} maxLength={30} onChange={(e) => update({ done: e.target.value }, "done")} placeholder="Happening now" className={inputCls} />
+          </label>
+        </>
+      )}
+
+      {l.widget === "clock" && (
+        <>
+          <Seg label="Time" value={l.hour12 === false ? "24" : "12"} onChange={(v) => update({ hour12: v === "12" })} options={[{ value: "12", label: "10:45 AM" }, { value: "24", label: "10:45 (24 h)" }]} />
+          <Seg label="Day and date" value={l.showDate ? "on" : "off"} onChange={(v) => update({ showDate: v === "on" })} options={[{ value: "on", label: "Show" }, { value: "off", label: "Hide" }]} />
+          <p className="text-xs text-muted">Uses your church&apos;s time zone ({timeZone.replace(/_/g, " ")}).</p>
+        </>
+      )}
+
+      {l.widget === "weather" && (
+        <>
+          <div className="text-xs text-muted">
+            Town or city
+            <div className="mt-1 flex gap-2">
+              <input value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => e.key === "Enter" && findPlace()} placeholder="e.g. Columbus" className={`${inputCls} mt-0`} />
+              <Button variant="secondary" className="min-h-10 px-3 text-xs" onClick={findPlace} disabled={searching}>{searching ? "…" : "Find"}</Button>
+            </div>
+          </div>
+          {places && (
+            <ul className="space-y-1">
+              {places.length === 0 && <li className="text-xs text-muted">No match. Try the nearest larger town.</li>}
+              {places.map((p) => (
+                <li key={`${p.lat},${p.lon}`}>
+                  <button
+                    className="min-h-9 w-full rounded-md px-2 text-left text-xs text-silver hover:bg-midnight-3"
+                    onClick={() => {
+                      update({ place: p.name, lat: p.lat, lon: p.lon });
+                      setQuery(p.name);
+                      setPlaces(null);
+                    }}
+                  >
+                    {p.name}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          {l.place ? <p className="text-xs text-muted">Showing weather for {l.place}.</p> : <p className="text-xs text-amber-300">Pick your town so the screen shows your weather.</p>}
+          <Seg label="Units" value={l.unit ?? "F"} onChange={(v) => update({ unit: v })} options={[{ value: "F", label: "°F" }, { value: "C", label: "°C" }]} />
+        </>
+      )}
+
+      <div className="space-y-3 border-t border-line pt-4">
+        <p className="text-xs font-medium text-silver">Card</p>
+        <div className="grid grid-cols-5 gap-2">
+          {presets.map((p) => (
+            <button
+              key={p.name}
+              title={p.name}
+              aria-label={`${p.name} card`}
+              onClick={() => update({ plate: p.plate, valueColor: p.value, labelColor: p.label, border: p.border })}
+              className="flex h-10 items-center justify-center rounded-md text-sm font-semibold ring-1 ring-line hover:ring-cloud"
+              style={{ background: p.plate, color: p.value, boxShadow: p.border ? `inset 0 0 0 2px ${p.border}` : undefined }}
+            >
+              12
+            </button>
+          ))}
+        </div>
+        <ColorField label="Card colour" value={l.plate} swatches={swatches} onChange={(c) => update({ plate: c })} />
+        <ColorField label="Number colour" value={l.valueColor} swatches={swatches} onChange={(c) => update({ valueColor: c })} />
+        <ColorField label="Label colour" value={l.labelColor} swatches={swatches} onChange={(c) => update({ labelColor: c })} />
+        <Seg label="Fine border" value={l.border ? "on" : "off"} onChange={(v) => update({ border: v === "on" ? l.labelColor : undefined })} options={[{ value: "on", label: "On" }, { value: "off", label: "Off" }]} />
+        {l.border && <ColorField label="Border colour" value={l.border} swatches={swatches} onChange={(c) => update({ border: c })} />}
+        <Range label="Corner roundness" min={0} max={Math.min(l.w, l.h) / 2} step={1} value={l.radius} onChange={(v) => update({ radius: v }, "radius")} />
+        {playerFont ? (
+          <Seg
+            label="Number style"
+            value={l.font === "fraunces" || l.font === "playfair" ? "serif" : "sans"}
+            onChange={(v) => update({ font: v === "serif" ? "playfair" : "inter" })}
+            options={[{ value: "sans", label: "Clean" }, { value: "serif", label: "Classic serif" }]}
+          />
+        ) : (
+          <label className="block text-xs text-muted">
+            Number font
+            <select value={l.font} onChange={(e) => update({ font: e.target.value as WidgetLayer["font"] })} className={inputCls}>
+              {FONT_KEYS.map((key) => (
+                <option key={key} value={key}>{FONTS[key].label}</option>
+              ))}
+            </select>
+          </label>
+        )}
+        <Seg label="Weight" value={l.weight >= 600 ? "bold" : "regular"} onChange={(v) => update({ weight: v === "bold" ? 650 : 450 })} options={[{ value: "regular", label: "Regular" }, { value: "bold", label: "Bold" }]} />
+      </div>
+    </>
   );
 }
 
