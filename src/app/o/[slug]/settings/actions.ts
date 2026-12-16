@@ -1,0 +1,86 @@
+"use server";
+
+// Church-side team management. Row-level security decides who may do what:
+// owners manage everyone, admins manage editors and contributors.
+
+import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
+import { cleanEmail, ensureAccount, isOrgRole } from "@/lib/admin/accounts";
+import { loadOrg } from "@/lib/tenant";
+
+function back(slug: string, kind: "error" | "notice", message: string): never {
+  redirect(`/o/${slug}/settings?${kind}=${encodeURIComponent(message)}`);
+}
+
+export async function inviteTeammate(formData: FormData) {
+  const slug = String(formData.get("slug"));
+  const { supabase, org, userId, canManage } = await loadOrg(slug);
+  if (!canManage) back(slug, "error", "Only owners and admins can invite people.");
+  const role = String(formData.get("role"));
+  if (!isOrgRole(role)) back(slug, "error", "Pick a role.");
+  let email: string;
+  try {
+    email = cleanEmail(formData.get("email"));
+  } catch (e) {
+    back(slug, "error", (e as Error).message);
+  }
+
+  const { data: open } = await supabase.from("invitations").select("id").eq("org_id", org.id).eq("email", email).is("accepted_at", null).maybeSingle();
+  const expires = new Date(Date.now() + 14 * 86_400_000).toISOString();
+  const { error } = open
+    ? await supabase.from("invitations").update({ role, expires_at: expires }).eq("id", open.id)
+    : await supabase.from("invitations").insert({ org_id: org.id, email, role, invited_by: userId });
+  if (error) {
+    back(slug, "error", error.code === "42501" ? "Admins can invite editors and contributors. Ask an owner to add owners and admins." : error.message);
+  }
+
+  // RLS accepted the invitation, so the caller may invite: now make sure the account exists.
+  const account = await ensureAccount(email);
+  revalidatePath(`/o/${slug}/settings`);
+  back(
+    slug,
+    "notice",
+    account.email === "sent"
+      ? `Invitation emailed to ${email}.`
+      : account.email === "existing"
+        ? `${email} already has a Vistrel Cloud account. They'll see ${org.name} next time they sign in.`
+        : `${email} is invited, but the email didn't go out. Ask them to sign in at this site with their email, or contact Vistrel support for a sign-in link.`,
+  );
+}
+
+export async function cancelInvitation(formData: FormData) {
+  const slug = String(formData.get("slug"));
+  const { supabase, org } = await loadOrg(slug);
+  await supabase.from("invitations").delete().eq("id", String(formData.get("id"))).eq("org_id", org.id).is("accepted_at", null);
+  revalidatePath(`/o/${slug}/settings`);
+}
+
+async function wouldLeaveNoOwner(supabase: Awaited<ReturnType<typeof loadOrg>>["supabase"], orgId: string, membershipId: string) {
+  const { data: owners } = await supabase.from("memberships").select("id").eq("org_id", orgId).eq("role", "owner");
+  return (owners ?? []).length <= 1 && (owners ?? []).some((o) => o.id === membershipId);
+}
+
+export async function setTeammateRole(formData: FormData) {
+  const slug = String(formData.get("slug"));
+  const { supabase, org } = await loadOrg(slug);
+  const id = String(formData.get("id"));
+  const role = String(formData.get("role"));
+  if (!isOrgRole(role)) back(slug, "error", "Pick a role.");
+  if (role !== "owner" && (await wouldLeaveNoOwner(supabase, org.id, id))) {
+    back(slug, "error", `${org.name} needs at least one owner. Make someone else owner first.`);
+  }
+  const { data, error } = await supabase.from("memberships").update({ role }).eq("id", id).eq("org_id", org.id).select("id");
+  if (error || !data?.length) back(slug, "error", "You can't change that person's role.");
+  revalidatePath(`/o/${slug}/settings`);
+}
+
+export async function removeTeammate(formData: FormData) {
+  const slug = String(formData.get("slug"));
+  const { supabase, org, userId } = await loadOrg(slug);
+  const id = String(formData.get("id"));
+  if (await wouldLeaveNoOwner(supabase, org.id, id)) back(slug, "error", "You're the only owner, so you can't be removed.");
+  const { data, error } = await supabase.from("memberships").delete().eq("id", id).eq("org_id", org.id).select("user_id");
+  if (error || !data?.length) back(slug, "error", "You can't remove that person.");
+  if (data[0].user_id === userId) redirect("/o");
+  revalidatePath(`/o/${slug}/settings`);
+}

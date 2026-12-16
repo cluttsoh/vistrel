@@ -1,20 +1,36 @@
 import Link from "next/link";
-import { Card, PageHeader } from "@/components/ui";
+import { ConfirmButton } from "@/components/confirm-button";
+import { Button, Card, Field, Notice, PageHeader, Select } from "@/components/ui";
 import { loadOrg } from "@/lib/tenant";
+import { cancelInvitation, inviteTeammate, removeTeammate, setTeammateRole } from "./actions";
+
+const roleHelp: Record<string, string> = {
+  owner: "Owner: everything, including people",
+  admin: "Admin: screens, schedules and editors",
+  editor: "Editor: make and schedule graphics",
+  contributor: "Contributor: upload pictures and videos",
+};
 
 export default async function SettingsPage(props: PageProps<"/o/[slug]/settings">) {
   const { slug } = await props.params;
-  const { supabase, org, role, words } = await loadOrg(slug);
+  const { error, notice } = await props.searchParams;
+  const { supabase, org, role, words, canManage, supportMode, userId } = await loadOrg(slug);
 
-  const { data: members } = await supabase
-    .from("memberships")
-    .select("id, role, profiles(email, full_name)")
-    .eq("org_id", org.id)
-    .order("role");
+  const [{ data: members }, { data: invites }] = await Promise.all([
+    supabase.from("memberships").select("id, role, user_id, profiles(email, full_name)").eq("org_id", org.id).order("role"),
+    canManage
+      ? supabase.from("invitations").select("id, email, role").eq("org_id", org.id).is("accepted_at", null).order("created_at")
+      : Promise.resolve({ data: [] as { id: string; email: string; role: string }[] }),
+  ]);
+  // Owners (and staff helping) manage everyone; admins manage editors and contributors.
+  const fullControl = role === "owner" || supportMode === "assist";
+  const assignable = fullControl ? ["owner", "admin", "editor", "contributor"] : ["editor", "contributor"];
 
   return (
     <>
       <PageHeader title="Settings" subtitle={`${words.Org} details, people and roles.`} />
+      {typeof error === "string" && <div className="mb-4"><Notice tone="error">{error}</Notice></div>}
+      {typeof notice === "string" && <div className="mb-4"><Notice>{notice}</Notice></div>}
       <div className="grid gap-4 lg:grid-cols-2">
         <Card>
           <h2 className="mb-3 text-lg font-semibold">{words.Org}</h2>
@@ -23,22 +39,67 @@ export default async function SettingsPage(props: PageProps<"/o/[slug]/settings"
             <div className="flex justify-between"><dt className="text-muted">Time zone</dt><dd>{org.time_zone}</dd></div>
             <div className="flex justify-between"><dt className="text-muted">Your role</dt><dd className="capitalize">{role ?? "Vistrel staff"}</dd></div>
           </dl>
-          <Link href={`/o/${slug}/brand`} className="mt-4 inline-block text-sm font-medium text-cloud hover:underline">Brand kit: logo, colours and fonts</Link>
+          <Link href={`/o/${slug}/brand`} className="mt-4 block text-sm font-medium text-cloud hover:underline">Brand kit: logo, colours and fonts</Link>
+          <Link href="/account" className="mt-2 block text-sm font-medium text-cloud hover:underline">Your account: name and password</Link>
         </Card>
         <Card>
           <h2 className="mb-3 text-lg font-semibold">People</h2>
           <ul className="divide-y divide-line text-sm">
             {(members ?? []).map((m) => {
               const p = m.profiles as unknown as { email: string; full_name: string | null } | null;
+              const editable = canManage && assignable.includes(m.role);
               return (
-                <li key={m.id} className="flex justify-between py-2">
-                  <span>{p?.full_name ?? p?.email}</span>
-                  <span className="capitalize text-muted">{m.role}</span>
+                <li key={m.id} className="space-y-2 py-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span>
+                      {p?.full_name ?? p?.email}{m.user_id === userId ? " (you)" : ""}
+                      {p?.full_name && <span className="block text-xs text-muted">{p.email}</span>}
+                    </span>
+                    {!editable && <span className="capitalize text-muted">{m.role}</span>}
+                  </div>
+                  {editable && (
+                    <div className="flex flex-wrap items-center gap-3">
+                      <form action={setTeammateRole} className="flex gap-2">
+                        <input type="hidden" name="slug" value={slug} />
+                        <input type="hidden" name="id" value={m.id} />
+                        <select name="role" defaultValue={m.role} className="min-h-9 rounded-lg border border-line bg-midnight px-2 text-sm capitalize">
+                          {assignable.map((r) => <option key={r} value={r}>{r}</option>)}
+                        </select>
+                        <Button variant="secondary" className="min-h-9">Save</Button>
+                      </form>
+                      <form action={removeTeammate}>
+                        <input type="hidden" name="slug" value={slug} />
+                        <input type="hidden" name="id" value={m.id} />
+                        <ConfirmButton message={`Remove ${p?.email ?? "this person"} from ${org.name}?`}>Remove</ConfirmButton>
+                      </form>
+                    </div>
+                  )}
                 </li>
               );
             })}
+            {(invites ?? []).map((i) => (
+              <li key={i.id} className="flex items-center justify-between gap-2 py-3 text-muted">
+                <span>{i.email} <span className="text-xs">(invited, {i.role})</span></span>
+                {assignable.includes(i.role) && (
+                  <form action={cancelInvitation}>
+                    <input type="hidden" name="slug" value={slug} />
+                    <input type="hidden" name="id" value={i.id} />
+                    <ConfirmButton message={`Cancel the invitation for ${i.email}?`}>Cancel</ConfirmButton>
+                  </form>
+                )}
+              </li>
+            ))}
           </ul>
-          <p className="mt-3 text-xs text-muted">Inviting your team from here comes in the next build step.</p>
+          {canManage && (
+            <form action={inviteTeammate} className="mt-4 space-y-3 border-t border-line pt-4">
+              <input type="hidden" name="slug" value={slug} />
+              <Field label={`Invite your ${words.people}`} name="email" type="email" required placeholder="name@example.org" />
+              <Select label="Role" name="role" defaultValue="editor">
+                {assignable.map((r) => <option key={r} value={r}>{roleHelp[r]}</option>)}
+              </Select>
+              <Button className="w-full">Send invitation</Button>
+            </form>
+          )}
         </Card>
       </div>
     </>
