@@ -30,6 +30,8 @@ import {
   type PublishProgramInput,
   type ScheduledProgram,
 } from "../vnnox/types";
+import type { DesignDoc } from "../design/types";
+import { overlayPaths, overlaysForPart } from "./overlays";
 import { loadWalls } from "./walls-db";
 
 /** How far ahead each publish plans. A daily refresh keeps it rolling. */
@@ -85,7 +87,7 @@ export async function buildProgramForPanel(
   const base = defaultRule(rules);
 
   const playlistIds = [...new Set([...(base ? [base.playlistId] : []), ...windows.keys()])];
-  const { slides: rawByPlaylist, parts } = await loadSlides(db, playlistIds);
+  const { slides: rawByPlaylist, parts } = await loadSlides(db, playlistIds, timeZone);
   const names = await playlistNames(db, playlistIds);
 
   const fit = (list: PartSlide[]): ProgramSlide[] =>
@@ -176,7 +178,17 @@ interface ItemRow {
 
 const MEDIA_COLUMNS = "storage_path, kind, md5, bytes, width_px, height_px, duration_ms";
 
-async function loadSlides(db: SupabaseClient, playlistIds: string[]) {
+/** Saved design documents by id, for their live widgets. Empty if they can't be read. */
+async function loadDesignDocs(db: SupabaseClient, ids: string[]): Promise<Map<string, DesignDoc>> {
+  const out = new Map<string, DesignDoc>();
+  if (ids.length === 0) return out;
+  const { data, error } = await db.from("designs").select("id, doc").in("id", ids);
+  if (error) return out; // pictures still play; only the live values are missing
+  for (const d of data ?? []) if (d.doc && typeof d.doc === "object") out.set(d.id as string, d.doc as DesignDoc);
+  return out;
+}
+
+async function loadSlides(db: SupabaseClient, playlistIds: string[], timeZone = "America/New_York") {
   const out = new Map<string, PartSlide[]>();
   const parts: PartMap = new Map();
   if (playlistIds.length === 0) return { slides: out, parts };
@@ -205,8 +217,15 @@ async function loadSlides(db: SupabaseClient, playlistIds: string[]) {
     siblings = (data ?? []) as MediaRow[];
   }
 
+  const docs = await loadDesignDocs(db, designIds);
   const paths = [
-    ...new Set([...rows.map((r) => r.media?.storage_path), ...siblings.map((m) => m.storage_path)].filter(Boolean) as string[]),
+    ...new Set(
+      [
+        ...rows.map((r) => r.media?.storage_path),
+        ...siblings.map((m) => m.storage_path),
+        ...[...docs.values()].flatMap(overlayPaths),
+      ].filter(Boolean) as string[],
+    ),
   ];
   const urls = new Map<string, string>();
   if (paths.length > 0) {
@@ -217,7 +236,10 @@ async function loadSlides(db: SupabaseClient, playlistIds: string[]) {
   const asset = (m: MediaRow): MediaAsset | null => {
     const url = urls.get(m.storage_path);
     if (!url) return null;
+    const doc = m.design_id ? docs.get(m.design_id) : undefined;
+    const overlays = doc ? overlaysForPart(doc, m.design_part ?? 0, timeZone, urls) : [];
     return {
+      ...(overlays.length ? { overlays } : {}),
       url,
       md5: m.md5 ?? "",
       sizeBytes: m.bytes ?? 0,

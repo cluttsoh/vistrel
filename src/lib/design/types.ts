@@ -114,11 +114,49 @@ export interface QrLayer extends LayerBase {
 /** Light rays, mountains, waves and other drawn scenery. */
 export interface ArtLayer extends LayerBase {
   kind: "art";
-  art: "rays" | "mountains" | "waves" | "candle" | "snow" | "stars" | "hills" | "cross" | "dots" | "hazard";
+  art: "rays" | "mountains" | "waves" | "candle" | "snow" | "stars" | "hills" | "cross" | "dots" | "hazard" | "bokeh" | "garland" | "blossom";
   colors: string[];
 }
 
-export type Layer = TextLayer | ShapeLayer | GlowLayer | ArrowLayer | ImageLayer | QrLayer | ArtLayer;
+export type WidgetKind = "clock" | "countdown" | "weather";
+
+/**
+ * A live card: a clock, a countdown or today's weather. The card (plate,
+ * border, label) is drawn into the saved image like any layer. The changing
+ * value is drawn there too as a stand-in, and on the panel the player draws
+ * the live value over it (see lib/design/widgets.ts for how).
+ */
+export interface WidgetLayer extends LayerBase {
+  kind: "widget";
+  widget: WidgetKind;
+  /** small capitals above the value, e.g. "Christmas Eve in"; may be empty */
+  label: string;
+  /** solid card colour: the live value is drawn on exactly this colour */
+  plate: string;
+  border?: string;
+  radius: number;
+  valueColor: string;
+  labelColor: string;
+  font: FontKey;
+  weight: number;
+  // clock
+  hour12?: boolean;
+  showDate?: boolean;
+  // countdown: local wall time in the organization's time zone, "2026-12-24T16:00"
+  target?: string;
+  units?: "days" | "dhm";
+  /** shown once the moment arrives */
+  done?: string;
+  // weather
+  place?: string;
+  lat?: number;
+  lon?: number;
+  unit?: "F" | "C";
+  /** the countdown's little web page for the player, written on save */
+  html?: { path: string; md5: string; bytes: number };
+}
+
+export type Layer = TextLayer | ShapeLayer | GlowLayer | ArrowLayer | ImageLayer | QrLayer | ArtLayer | WidgetLayer;
 export type LayerKind = Layer["kind"];
 
 export interface DesignDoc {

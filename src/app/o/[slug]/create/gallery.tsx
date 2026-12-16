@@ -7,9 +7,9 @@ import { DesignPreview } from "@/components/design/design-preview";
 import { ConfirmButton } from "@/components/confirm-button";
 import { Card, Select } from "@/components/ui";
 import type { CanvasSize } from "@/lib/design/data";
-import { blankDoc, CATEGORIES, TEMPLATES, type Shelf, type TemplateCategory } from "@/lib/design/templates";
+import { blankDoc, CATEGORIES, PACKS, TEMPLATES, type PackId, type Shelf, type TemplateCategory } from "@/lib/design/templates";
 import type { Brand, DesignDoc } from "@/lib/design/types";
-import { deleteDesign, duplicateDesign } from "./actions";
+import { addPack, deleteDesign, duplicateDesign } from "./actions";
 
 export interface SavedDesign {
   id: string;
@@ -18,6 +18,7 @@ export interface SavedDesign {
   doc: DesignDoc;
   updatedAt: string;
   canChange: boolean;
+  inLibrary: boolean;
 }
 
 interface Props {
@@ -28,11 +29,12 @@ interface Props {
   urls: Record<string, string>;
   shelf: Shelf;
   canCreate: boolean;
+  timeZone: string;
 }
 
 const CARD_W = 180;
 
-export function Gallery({ slug, brand, sizes, designs, urls, shelf, canCreate }: Props) {
+export function Gallery({ slug, brand, sizes, designs, urls, shelf, canCreate, timeZone }: Props) {
   const ready = useFontsReady();
   const images = usePictures(urls);
   const [sizeKey, setSizeKey] = useState(sizes[0].key);
@@ -41,14 +43,21 @@ export function Gallery({ slug, brand, sizes, designs, urls, shelf, canCreate }:
 
   const shelfTemplates = useMemo(() => TEMPLATES.filter((t) => t.shelves.includes(shelf)), [shelf]);
   const docs = useMemo(
-    () => new Map(shelfTemplates.map((t) => [t.id, t.build(size.width, size.height, brand)])),
-    [shelfTemplates, size.width, size.height, brand],
+    () => new Map(shelfTemplates.map((t) => [t.id, t.build(size.width, size.height, brand, { timeZone })])),
+    [shelfTemplates, size.width, size.height, brand, timeZone],
   );
   const blank = useMemo(() => blankDoc(size.width, size.height, brand), [size.width, size.height, brand]);
   const shown = shelfTemplates.filter((t) => category === "all" || t.category === category);
   const usedCategories = CATEGORIES.filter((c) => shelfTemplates.some((t) => t.category === c.id));
   // Wide canvases get wider cards so the words stay readable.
   const cardW = size.width > size.height ? 340 : CARD_W;
+  const packs = PACKS.map((p) => ({ ...p, templates: shelfTemplates.filter((t) => t.pack === p.id) })).filter((p) => p.templates.length > 0);
+  const [pack, setPack] = useState<PackId>(() => {
+    const m = new Date().getMonth();
+    // Easter pack from January to April, Christmas the rest of the year.
+    return m <= 3 && packs.some((p) => p.id === "easter") ? "easter" : (packs[0]?.id ?? "christmas");
+  });
+  const openPack = packs.find((p) => p.id === pack) ?? packs[0];
   const href = (template: string) => `/o/${slug}/create/new?template=${template}&size=${encodeURIComponent(size.key)}`;
 
   return (
@@ -61,7 +70,7 @@ export function Gallery({ slug, brand, sizes, designs, urls, shelf, canCreate }:
               <li key={d.id}>
                 <Card className="overflow-hidden p-0" >
                   <Link href={`/o/${slug}/create/${d.id}`} className="block bg-black" aria-label={`Edit ${d.name}`}>
-                    <DesignPreview doc={d.doc} brand={brand} images={images} ready={ready} width={d.doc.width > d.doc.height ? 300 : 150} label={d.name} />
+                    <DesignPreview doc={d.doc} brand={brand} images={images} ready={ready} width={d.doc.width > d.doc.height ? 300 : 150} label={d.name} timeZone={timeZone} />
                   </Link>
                   <div className="space-y-1 p-3" style={{ width: d.doc.width > d.doc.height ? 300 : 150 }}>
                     <p className="truncate text-sm font-semibold">{d.name}</p>
@@ -69,6 +78,7 @@ export function Gallery({ slug, brand, sizes, designs, urls, shelf, canCreate }:
                       {d.doc.width}×{d.doc.height}
                       {d.parts > 1 ? ` · ${d.parts} screens` : ""}
                     </p>
+                    {!d.inLibrary && <p className="text-xs font-medium text-amber-300">Not in library yet: open and save</p>}
                     <div className="flex flex-wrap gap-3 pt-1">
                       <Link href={`/o/${slug}/create/${d.id}`} className="min-h-9 text-xs font-medium text-cloud hover:underline">Edit</Link>
                       {canCreate && (
@@ -90,6 +100,58 @@ export function Gallery({ slug, brand, sizes, designs, urls, shelf, canCreate }:
                 </Card>
               </li>
             ))}
+          </ul>
+        </section>
+      )}
+
+      {openPack && (
+        <section className="overflow-hidden rounded-3xl border border-line bg-gradient-to-br from-[#2A1A10] via-midnight-2 to-midnight-2 p-5 sm:p-6">
+          <div className="mb-4 flex flex-wrap items-end justify-between gap-4">
+            <div className="max-w-xl">
+              <p className="text-xs font-semibold uppercase tracking-[0.2em] text-amber-200/80">Seasonal packs</p>
+              <h2 className="mt-1 text-2xl font-semibold">{openPack.name}</h2>
+              <p className="mt-1 text-sm text-muted">{openPack.blurb} Every design comes in your colours, at the size you pick.</p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {packs.map((p) => (
+                <button
+                  key={p.id}
+                  onClick={() => setPack(p.id)}
+                  aria-pressed={p.id === openPack.id}
+                  className={`min-h-10 rounded-full border px-4 text-sm font-medium ${p.id === openPack.id ? "border-amber-200/70 bg-amber-200/10 text-snow" : "border-line text-muted hover:text-snow"}`}
+                >
+                  {p.id === "christmas" ? "Christmas" : "Easter"}
+                </button>
+              ))}
+              {canCreate && (
+                <form action={addPack}>
+                  <input type="hidden" name="slug" value={slug} />
+                  <input type="hidden" name="pack" value={openPack.id} />
+                  <input type="hidden" name="size" value={size.key} />
+                  <button className="min-h-10 rounded-full bg-cloud px-5 text-sm font-semibold text-midnight hover:opacity-90">
+                    Add all {openPack.templates.length} to my designs
+                  </button>
+                </form>
+              )}
+            </div>
+          </div>
+          <ul className="flex gap-4 overflow-x-auto pb-2">
+            {openPack.templates.map((t) => {
+              const doc = docs.get(t.id)!;
+              const card = (
+                <>
+                  <div className="overflow-hidden rounded-xl ring-1 ring-white/10 transition group-hover:ring-cloud">
+                    <DesignPreview doc={doc} brand={brand} images={images} ready={ready} width={cardW} label={`${t.name} template`} timeZone={timeZone} />
+                  </div>
+                  <p className="mt-2 text-sm font-medium">{t.name}</p>
+                </>
+              );
+              return (
+                <li key={t.id} className="shrink-0" style={{ width: cardW }}>
+                  {canCreate ? <Link href={href(t.id)} className="group block">{card}</Link> : <div>{card}</div>}
+                </li>
+              );
+            })}
           </ul>
         </section>
       )}
@@ -141,7 +203,7 @@ export function Gallery({ slug, brand, sizes, designs, urls, shelf, canCreate }:
             const card = (
               <>
                 <div className="overflow-hidden rounded-xl ring-1 ring-line transition group-hover:ring-cloud">
-                  <DesignPreview doc={doc} brand={brand} images={images} ready={ready} width={cardW} label={`${t.name} template`} />
+                  <DesignPreview doc={doc} brand={brand} images={images} ready={ready} width={cardW} label={`${t.name} template`} timeZone={timeZone} />
                 </div>
                 <p className="mt-2 text-sm font-medium">{t.name}</p>
                 <p className="text-xs text-muted">{CATEGORIES.find((c) => c.id === t.category)?.label}</p>

@@ -5,7 +5,9 @@
  * own arrangement where it matters. Colours come from the church's brand kit.
  */
 import { darken, inkOn, lighten, mix } from "./color";
-import { newId, type ArtLayer, type Brand, type DesignDoc, type FontKey, type Layer, type Paint, type TextLayer } from "./types";
+import { newId, type ArtLayer, type Brand, type DesignDoc, type FontKey, type Layer, type Paint, type TextLayer, type WidgetKind, type WidgetLayer } from "./types";
+import { makeWidget } from "./widget-presets";
+import { nextEaster, nextWall } from "./widgets";
 
 export type TemplateCategory = "wayfinding" | "welcome" | "seasonal" | "events" | "giving" | "menus";
 export type Shelf = "church" | "school" | "business";
@@ -19,12 +21,33 @@ export const CATEGORIES: { id: TemplateCategory; label: string }[] = [
   { id: "menus", label: "Café & menus" },
 ];
 
+export type PackId = "christmas" | "easter";
+
+export interface Pack {
+  id: PackId;
+  name: string;
+  blurb: string;
+}
+
+/** Seasonal packs: a matching set of designs for one season, added in one go. */
+export const PACKS: Pack[] = [
+  { id: "christmas", name: "Christmas pack", blurb: "Countdown, service times, welcome, offering and wayfinding, all in candlelight and evergreen." },
+  { id: "easter", name: "Easter pack", blurb: "Holy Week, Good Friday, a sunrise countdown, the egg hunt and an Easter welcome." },
+];
+
+export interface BuildOpts {
+  /** the church's time zone, for countdown dates */
+  timeZone?: string;
+  now?: Date;
+}
+
 export interface Template {
   id: string;
   name: string;
   category: TemplateCategory;
   shelves: Shelf[];
-  build: (W: number, H: number, brand: Brand) => DesignDoc;
+  pack?: PackId;
+  build: (W: number, H: number, brand: Brand, opts?: BuildOpts) => DesignDoc;
 }
 
 interface TextOpts {
@@ -44,7 +67,7 @@ interface TextOpts {
 }
 
 /** Layout helpers in poster coordinates (1080 wide, 1920 tall). */
-function canvas(W: number, H: number, brand: Brand) {
+function canvas(W: number, H: number, brand: Brand, opts: BuildOpts = {}) {
   const k = Math.min(W / 1080, H / 1920);
   const ky = H / 1920;
   const X = (x: number) => W / 2 + (x - 540) * k;
@@ -107,6 +130,19 @@ function canvas(W: number, H: number, brand: Brand) {
     qr(cx: number, y: number, size: number, value: string, color: string, background: string) {
       const s = S(size);
       layers.push({ id: newId(), kind: "qr", name: "QR code", value, color, background, x: X(cx) - s / 2, y: Y(y), w: s, h: s });
+    },
+    /** A live card (clock, countdown, weather), centred on cx. */
+    widget(kind: WidgetKind, cx: number, y: number, w: number, h: number, o: Partial<WidgetLayer> = {}) {
+      const box = { x: X(cx - w / 2), y: Y(y), w: S(w), h: S(h) };
+      const tz = opts.timeZone ?? "America/New_York";
+      layers.push({ ...makeWidget(kind, box, brand, tz, opts.now), radius: S(o.radius ?? 36), ...o, id: newId() } as WidgetLayer);
+    },
+    /** An egg, for the egg hunt. */
+    egg(cx: number, cy: number, w: number, color: string, band: string, tilt = 0) {
+      const ew = S(w);
+      const eh = ew * 1.3;
+      layers.push({ id: newId(), kind: "shape", name: "Egg", shape: "ellipse", fill: lin(180, [0, lighten(color, 0.25)], [1, color]), x: X(cx) - ew / 2, y: Y(cy) - eh / 2, w: ew, h: eh, rotation: tilt });
+      layers.push({ id: newId(), kind: "shape", name: "Egg band", shape: "rect", fill: { kind: "solid", color: band }, radius: S(6), x: X(cx) - ew * 0.42, y: Y(cy) - eh * 0.06, w: ew * 0.84, h: eh * 0.12, rotation: tilt });
     },
     /** A pool of light, in fractions of the whole screen. */
     glow(fx: number, fy: number, fr: number, color: string, strength: number) {
@@ -283,6 +319,7 @@ export const TEMPLATES: Template[] = [
     name: "Christmas Eve",
     category: "seasonal",
     shelves: ["church"],
+    pack: "christmas",
     build(W, H, b) {
       const c = canvas(W, H, b);
       c.art("stars", 0, 0.6, ["#FFE9C4"], 0.7);
@@ -305,6 +342,7 @@ export const TEMPLATES: Template[] = [
     name: "Advent series",
     category: "seasonal",
     shelves: ["church"],
+    pack: "christmas",
     build(W, H, b) {
       const c = canvas(W, H, b);
       c.glow(0.5, 0.6, 0.35, "#FFF1D0", 0.8);
@@ -322,6 +360,7 @@ export const TEMPLATES: Template[] = [
     name: "Easter sunrise",
     category: "seasonal",
     shelves: ["church"],
+    pack: "easter",
     build(W, H, b) {
       const c = canvas(W, H, b);
       c.glow(0.5, 0.62, 0.5, "#FFF6D8", 0.9);
@@ -522,6 +561,281 @@ export const TEMPLATES: Template[] = [
       c.rect(120, 1580, 840, 190, { kind: "solid", color: "rgba(242,183,5,0.14)" }, 24, { color: withA(b.secondary, 0.5), width: 2 });
       c.text("Visitors, please check in at the office", 1630, { x: 160, w: 760, size: 42, font: "body", weight: 600, color: lighten(b.secondary, 0.4), lh: 1.3 });
       return c.doc(lin(180, [0, darken(b.primary, 0.2)], [1, bg]));
+    },
+  },
+
+  // ---------------------------------------------------------------------------
+  // Christmas pack
+  // ---------------------------------------------------------------------------
+  {
+    id: "christmas-countdown",
+    name: "Christmas Eve countdown",
+    category: "seasonal",
+    shelves: ["church"],
+    pack: "christmas",
+    build(W, H, b, o = {}) {
+      const c = canvas(W, H, b, o);
+      const tz = o.timeZone ?? "America/New_York";
+      c.art("stars", 0, 0.55, ["#FFE9C4"], 0.6);
+      c.art("bokeh", 0, 1, ["#FFC46B", "#FF9E4A", "#FFE6B0"], 0.4);
+      c.glow(0.5, 0.42, 0.42, "#FFB45A", 0.32);
+      c.eyebrow("Join us for", 250, "#E9B96A");
+      c.text("Christmas Eve", 320, { size: 150, weight: 500, italic: true, color: "#FFF3DC", lh: 1.0, glow: "rgba(255,190,110,0.35)" });
+      c.widget("countdown", 540, 640, 840, 420, {
+        label: "Candlelight services in",
+        target: nextWall(12, 24, "16:00", o.now ?? new Date(), tz),
+        units: "days",
+        done: "Merry Christmas",
+        plate: "#1B130D",
+        border: "#8A6331",
+        valueColor: "#FFF3DC",
+        labelColor: "#E9B96A",
+        font: "fraunces",
+        weight: 500,
+      });
+      c.text("December 24", 1170, { size: 54, font: "body", weight: 600, ls: 0.2, upper: true, color: "#E9DCC6" });
+      c.text("4:00 · 6:00 · 11:00 pm", 1260, { size: 80, font: "grotesk", weight: 600, color: "#F3C677" });
+      c.text("Childcare at 4 and 6. Bring someone you love.", 1390, { x: 160, w: 760, size: 42, font: "body", weight: 500, color: "#B9B2A6", lh: 1.35 });
+      c.logo(540, 1760, 120, "#F3E3C6");
+      return c.doc(rad(0.5, 1, 1.25, [0, "#3B2414"], [0.45, "#141B2E"], [1, "#060912"]));
+    },
+  },
+  {
+    id: "christmas-services",
+    name: "Christmas service times",
+    category: "seasonal",
+    shelves: ["church"],
+    pack: "christmas",
+    build(W, H, b) {
+      const c = canvas(W, H, b);
+      c.glow(0.5, 0.35, 0.55, "#FFC46B", 0.22);
+      c.art("garland", 0, 0.16, ["#1F4A32", "#2E6B45", "#FFC46B"]);
+      c.eyebrow(short(b.name), 400, "#E9B96A");
+      c.text("Christmas", 470, { size: 190, weight: 500, italic: true, color: "#FFF3DC", lh: 0.95 });
+      c.text("at church", 670, { size: 90, weight: 500, color: "#F6CF98", lh: 1.0 });
+      const rows: [string, string][] = [
+        ["Christmas Sunday", "Worship · 9:00 & 10:45 am"],
+        ["Christmas Eve · December 24", "Candlelight 4:00 · 6:00 · 11:00"],
+        ["Christmas Day · December 25", "Family worship · 10:00 am"],
+      ];
+      rows.forEach(([when, what], i) => {
+        const y = 900 + i * 250;
+        c.eyebrow(when, y, "#E9B96A", { size: 30 });
+        c.text(what, y + 60, { size: 58, font: "body", weight: 600, color: "#FFF3DC" });
+        if (i < rows.length - 1) c.rule(540, y + 175, 520, "rgba(233,185,106,0.35)");
+      });
+      c.logo(540, 1760, 120, "#F3E3C6");
+      return c.doc(lin(180, [0, "#123224"], [0.55, "#0B1F16"], [1, "#050D09"]));
+    },
+  },
+  {
+    id: "christmas-welcome",
+    name: "Merry Christmas welcome",
+    category: "seasonal",
+    shelves: ["church", "school", "business"],
+    pack: "christmas",
+    build(W, H, b) {
+      const c = canvas(W, H, b);
+      c.art("bokeh", 0, 1, ["#FFC46B", "#FF8A5A", "#FFE6B0"], 0.45);
+      c.art("snow", 0, 1, ["#FFFFFF"], 0.35);
+      c.glow(0.5, 0.45, 0.5, "#FFB070", 0.28);
+      c.logo(540, 300, 140, "#F7DDB0");
+      c.eyebrow("Welcome home", 470, "#F2C17A");
+      c.text("Merry", 560, { size: 170, weight: 500, italic: true, color: "#FFF0DA", lh: 1.0, glow: "rgba(255,170,110,0.35)" });
+      c.text("Christmas", 740, { size: 200, weight: 600, color: "#FFF0DA", lh: 0.95, glow: "rgba(255,170,110,0.35)" });
+      c.rule(540, 1030, 140, "#F2C17A", 4);
+      c.text("We saved you a seat.\nCoffee and cocoa in the lobby.", 1090, { x: 140, w: 800, size: 50, font: "body", weight: 500, color: "#F3D9C2", lh: 1.4 });
+      return c.doc(rad(0.5, 0.4, 1.1, [0, "#6A1A26"], [0.6, "#3A0C14"], [1, "#1A0508"]));
+    },
+  },
+  {
+    id: "christmas-give",
+    name: "Christmas offering",
+    category: "seasonal",
+    shelves: ["church"],
+    pack: "christmas",
+    build(W, H, b) {
+      const c = canvas(W, H, b);
+      c.art("stars", 0, 0.45, ["#FFE9C4"], 0.55);
+      c.glow(0.5, 0.2, 0.45, "#FFD08A", 0.3);
+      c.eyebrow("Christmas offering", 240, "#E9B96A");
+      c.text("Give the gift", 310, { size: 130, weight: 500, color: "#FFF3DC", lh: 1.0 });
+      c.text("of hope", 450, { size: 130, weight: 500, italic: true, color: "#F3C677", lh: 1.0 });
+      c.rect(250, 680, 580, 760, { kind: "solid", color: "#1B130D" }, 44, { color: "#8A6331", width: 3 });
+      c.qr(540, 750, 440, "https://example.com/christmas", "#1B130D", "#FFF6E6");
+      c.text("Scan to give", 1240, { size: 60, weight: 600, color: "#FFF3DC" });
+      c.text("Point your phone camera here", 1325, { size: 32, font: "body", weight: 500, color: "#E9B96A" });
+      c.text("Every gift this Christmas goes to families in our town.", 1540, { x: 160, w: 760, size: 42, font: "body", weight: 500, color: "#B9B2A6", lh: 1.35 });
+      c.logo(540, 1770, 110, "#F3E3C6");
+      return c.doc(lin(180, [0, "#10182A"], [0.6, "#0A0F1C"], [1, "#05070D"]));
+    },
+  },
+  {
+    id: "christmas-way",
+    name: "Candlelight this way",
+    category: "seasonal",
+    shelves: ["church"],
+    pack: "christmas",
+    build(W, H, b) {
+      const c = canvas(W, H, b);
+      c.art("garland", 0, 0.16, ["#1F4A32", "#2E6B45", "#FFC46B"]);
+      c.art("bokeh", 0, 1, ["#FFC46B", "#FFE6B0"], 0.3);
+      c.glow(0.5, 0.48, 0.35, "#FFB45A", 0.35);
+      c.eyebrow("Candlelight service", 430, "#E9B96A");
+      c.arrow(540, 760, 300, 0, "#1B130D", "#F3C677");
+      c.text("Worship Center", 1000, { x: 60, w: 960, size: 104, weight: 600, color: "#FFF3DC", lh: 1.0 });
+      c.text("Doors open 30 minutes before each service", 1170, { x: 140, w: 800, size: 44, font: "body", weight: 500, color: "#D9C7AE", lh: 1.35 });
+      c.logo(540, 1760, 120, "#F3E3C6");
+      return c.doc(rad(0.5, 0.5, 1.1, [0, "#2E1E12"], [0.6, "#160F0A"], [1, "#080504"]));
+    },
+  },
+
+  // ---------------------------------------------------------------------------
+  // Easter pack
+  // ---------------------------------------------------------------------------
+  {
+    id: "holy-week",
+    name: "Holy Week services",
+    category: "seasonal",
+    shelves: ["church"],
+    pack: "easter",
+    build(W, H, b) {
+      const c = canvas(W, H, b);
+      c.glow(0.5, 0.05, 0.6, "#FFF4DE", 0.7);
+      c.art("blossom", 0, 0.3, ["#5A3A2A", "#F9DDE5", "#E9B44C"], 0.9);
+      c.eyebrow("Holy Week", 480, "#9A5A6E");
+      c.text("The road", 550, { size: 150, weight: 500, color: "#3D1F33", lh: 1.0 });
+      c.text("to Easter", 700, { size: 150, weight: 500, italic: true, color: "#8E3F5C", lh: 1.0 });
+      const rows: [string, string][] = [
+        ["Palm Sunday", "Worship with palms · 9:00 & 10:45"],
+        ["Maundy Thursday", "Communion · 7:00 pm"],
+        ["Good Friday", "Service of shadows · 7:00 pm"],
+        ["Easter Sunday", "Sunrise 7:00 · 9:00 · 11:00"],
+      ];
+      rows.forEach(([when, what], i) => {
+        const y = 950 + i * 195;
+        c.eyebrow(when, y, "#9A5A6E", { size: 28 });
+        c.text(what, y + 52, { size: 52, font: "body", weight: 600, color: "#3D1F33" });
+        if (i < rows.length - 1) c.rule(540, y + 150, 420, "rgba(61,31,51,0.18)");
+      });
+      c.logo(540, 1775, 110, "#3D1F33");
+      return c.doc(lin(180, [0, "#FBF1EA"], [0.55, "#F6DCD0"], [1, "#EFC2A6"]));
+    },
+  },
+  {
+    id: "good-friday",
+    name: "Good Friday",
+    category: "seasonal",
+    shelves: ["church"],
+    pack: "easter",
+    build(W, H, b) {
+      const c = canvas(W, H, b);
+      c.glow(0.5, 0.36, 0.38, "#B3262E", 0.35);
+      c.glow(0.5, 0.36, 0.16, "#FFB08A", 0.25);
+      c.layers.push({ id: newId(), kind: "art", name: "Cross", art: "cross", colors: ["#E9DCCB"], x: c.X(380), y: c.Y(300), w: c.S(320), h: c.S(520), opacity: 0.92 });
+      c.eyebrow("A service of shadows", 980, "#C98A7A");
+      c.text("Good Friday", 1050, { size: 150, weight: 500, color: "#F4EADF", lh: 1.0 });
+      c.text("It is finished.", 1230, { size: 70, weight: 500, italic: true, color: "#C9B8A8" });
+      c.text("Friday · 7:00 pm · Sanctuary", 1420, { size: 48, font: "body", weight: 600, ls: 0.04, color: "#E9DCCB" });
+      c.logo(540, 1770, 110, "#E9DCCB");
+      return c.doc(rad(0.5, 0.36, 1.1, [0, "#2A0E10"], [0.5, "#120708"], [1, "#050203"]));
+    },
+  },
+  {
+    id: "easter-countdown",
+    name: "Easter countdown",
+    category: "seasonal",
+    shelves: ["church"],
+    pack: "easter",
+    build(W, H, b, o = {}) {
+      const c = canvas(W, H, b, o);
+      const tz = o.timeZone ?? "America/New_York";
+      c.glow(0.5, 0.66, 0.55, "#FFF6D8", 0.9);
+      c.art("rays", 0.2, 0.8, ["rgba(255,248,225,0.12)"]);
+      c.art("hills", 0.7, 0.3, ["#C89878", "#8D654F", "#4A332C"]);
+      c.eyebrow("Easter is coming", 230, "#8A4E3A");
+      c.text("He is", 300, { size: 130, weight: 500, italic: true, color: "#5A2E22", lh: 1.0 });
+      c.text("Risen", 430, { size: 210, weight: 600, color: "#4A2018", lh: 0.95 });
+      c.widget("countdown", 540, 760, 820, 400, {
+        label: "Easter Sunday in",
+        target: nextEaster(o.now ?? new Date(), tz, "07:00"),
+        units: "days",
+        done: "He is risen!",
+        plate: "#FFF6EA",
+        border: "#E3B48E",
+        valueColor: "#4A2018",
+        labelColor: "#B0623E",
+        font: "fraunces",
+        weight: 500,
+      });
+      c.text("Sunrise 7:00 · 9:00 · 11:00", 1720, { size: 46, font: "body", weight: 600, color: "#FFF1E4", ls: 0.03 });
+      return c.doc(lin(180, [0, "#F7C9B0"], [0.35, "#FBD9A8"], [0.6, "#FFE7B8"], [1, "#E9A879"]));
+    },
+  },
+  {
+    id: "egg-hunt",
+    name: "Easter egg hunt",
+    category: "seasonal",
+    shelves: ["church", "school"],
+    pack: "easter",
+    build(W, H, b) {
+      const c = canvas(W, H, b);
+      c.glow(0.5, 0.2, 0.6, "#FFFFFF", 0.55);
+      c.art("blossom", 0, 0.25, ["#6B4A3A", "#FFFFFF", "#F6C343"], 0.85);
+      c.eyebrow("Kids, bring a basket", 440, "#2E6E66");
+      c.text("EGG\nHUNT", 510, { size: 240, font: "archivo", weight: 900, color: "#1F4D48", lh: 0.88 });
+      c.text("Saturday before Easter · 10:00 am", 1050, { size: 50, font: "body", weight: 700, color: "#1F4D48" });
+      c.text("Toddlers to 5th grade · Front lawn", 1130, { size: 42, font: "body", weight: 500, color: "#3E7F76" });
+      c.art("hills", 0.74, 0.26, ["#9FD8B4", "#7CC59C", "#5BAF82"]);
+      c.egg(230, 1560, 180, "#F7A8B8", "#FFFFFF", -14);
+      c.egg(430, 1630, 160, "#F6D365", "#F49AAE", 8);
+      c.egg(640, 1570, 185, "#9AD0F5", "#FFF1A8", -6);
+      c.egg(850, 1640, 160, "#C7A8F2", "#FFFFFF", 12);
+      c.logo(540, 1790, 100, "#FFFFFF");
+      return c.doc(lin(180, [0, "#E4F6F1"], [0.55, "#CDEFF2"], [1, "#A9DDE8"]));
+    },
+  },
+  {
+    id: "easter-welcome",
+    name: "He is risen welcome",
+    category: "seasonal",
+    shelves: ["church"],
+    pack: "easter",
+    build(W, H, b) {
+      const c = canvas(W, H, b);
+      c.glow(0.5, 0.45, 0.6, "#FFF8EC", 0.8);
+      c.art("blossom", 0, 0.35, ["#5A3A2A", "#F9DDE5", "#E9B44C"], 0.95);
+      c.art("hills", 0.82, 0.18, ["#F2C6C6", "#E9AFB3", "#DD99A0"], 0.8);
+      c.logo(540, 660, 130, "#7A3E4E");
+      c.eyebrow("Happy Easter", 800, "#B06A7E");
+      c.text("He is risen", 870, { size: 150, weight: 500, italic: true, color: "#4A2234", lh: 1.0 });
+      c.text("He is risen indeed", 1040, { size: 70, weight: 500, color: "#8E3F5C" });
+      c.rule(540, 1200, 140, "#D9A0AE", 4);
+      c.text("Welcome! We're so glad you're here.\nGuest tent by the front doors.", 1260, { x: 140, w: 800, size: 46, font: "body", weight: 500, color: "#5E3A48", lh: 1.4 });
+      return c.doc(lin(180, [0, "#FFF7EF"], [0.6, "#FBE6E3"], [1, "#F4CFCB"]));
+    },
+  },
+
+  // ---------------------------------------------------------------------------
+  // Live lobby board
+  // ---------------------------------------------------------------------------
+  {
+    id: "lobby-live",
+    name: "Lobby: time and weather",
+    category: "welcome",
+    shelves: ["church", "school", "business"],
+    build(W, H, b, o = {}) {
+      const c = canvas(W, H, b, o);
+      const deep = darken(b.primary, 0.62);
+      c.glow(0.5, 0.15, 0.55, b.secondary, 0.3);
+      c.art("bokeh", 0, 1, [b.accent, b.secondary], 0.25);
+      c.logo(540, 280, 150, b.light);
+      c.eyebrow(short(b.name), 420, b.accent);
+      c.text("Welcome", 490, { size: 190, weight: 500, color: b.light, lh: 1.0 });
+      c.widget("clock", 540, 780, 820, 360, { plate: deep, border: mix(b.secondary, deep, 0.35), label: "", showDate: true });
+      c.widget("weather", 540, 1190, 820, 230, { plate: deep, border: mix(b.secondary, deep, 0.35), label: "Today" });
+      c.text(b.tagline || "Sundays 9:00 and 10:45", 1530, { x: 140, w: 800, size: 50, font: "body", weight: 600, color: mix(b.light, b.accent, 0.3), lh: 1.3 });
+      return c.doc(lin(180, [0, darken(b.primary, 0.3)], [1, darken(b.primary, 0.75)]));
     },
   },
 ];

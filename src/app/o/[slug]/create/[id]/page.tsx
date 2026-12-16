@@ -36,7 +36,7 @@ export default async function DesignPage(props: PageProps<"/o/[slug]/create/[id]
     const sizeKey = typeof search.size === "string" ? search.size : sizes[0].key;
     const size = sizes.find((s) => s.key === sizeKey) ?? sizes[0];
     const template = findTemplate(typeof search.template === "string" ? search.template : null);
-    doc = template ? template.build(size.width, size.height, brand) : blankDoc(size.width, size.height, brand);
+    doc = template ? template.build(size.width, size.height, brand, { timeZone: org.time_zone || undefined }) : blankDoc(size.width, size.height, brand);
     if (size.partWidths.length > 1) doc.screens = size.partWidths.map((w, i) => ({ width: w, label: size.partLabels[i] }));
     name = template ? template.name : "Untitled design";
     templateId = template?.id ?? null;
@@ -70,6 +70,7 @@ export default async function DesignPage(props: PageProps<"/o/[slug]/create/[id]
     <Editor
       slug={slug}
       orgId={org.id}
+      timeZone={org.time_zone || "America/New_York"}
       brand={brand}
       initialDoc={doc}
       initialName={name}

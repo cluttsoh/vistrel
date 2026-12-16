@@ -14,7 +14,31 @@ export interface MediaAsset {
   heightPx: number;
   /** Video length; images use the slide duration instead. */
   durationMs?: number;
+  /** Live values the player draws over parts of this picture (clock, weather, countdown). */
+  overlays?: Overlay[];
 }
+
+/** Fractions (0..1) of the picture an overlay covers. */
+export interface OverlayBox {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+interface OverlayText {
+  box: OverlayBox;
+  /** font size in pixels of the picture */
+  fontSizePx: number;
+  color: string;
+  serif: boolean;
+  bold: boolean;
+}
+
+export type Overlay =
+  | (OverlayText & { kind: "clock"; format: string; timeZone: string; background: string })
+  | (OverlayText & { kind: "weather"; place: string; lat: number; lon: number; fahrenheit: boolean })
+  | { kind: "web"; box: OverlayBox; url: string; md5: string; sizeBytes: number };
 
 export interface ProgramSlide {
   media: MediaAsset;
