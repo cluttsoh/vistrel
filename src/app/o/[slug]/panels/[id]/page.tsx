@@ -2,7 +2,10 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { PanelSimulator } from "@/components/panel-simulator";
 import { Button, Card, PageHeader, StatusDot } from "@/components/ui";
-import { loadPlaylists, loadScheduleRows, loadScreens, rulesForScreen } from "@/lib/content/data";
+import { loadDesignParts, loadPlaylists, loadScheduleRows, loadScreens, rulesForScreen } from "@/lib/content/data";
+import { loadEmergencyState, takeoversFor } from "@/lib/emergency/data";
+import { loadWalls } from "@/lib/publish/walls-db";
+import type { Wall } from "@/lib/schedule/walls";
 import { dayTimeline, describeRule, formatClock, localMoment, zonedToInstant } from "@/lib/schedule/resolve";
 import { loadOrg } from "@/lib/tenant";
 import { sendToScreen } from "../actions";
@@ -20,8 +23,9 @@ export default async function ScreenPage(props: PageProps<"/o/[slug]/panels/[id]
   const search = await props.searchParams;
   const { supabase, org, canEdit } = await loadOrg(slug);
 
-  const [screens, rows, playlists, { data: jobs }] = await Promise.all([
-    loadScreens(supabase, org.id),
+  const walls = await loadWalls(supabase, org.id).catch(() => [] as Wall[]);
+  const [screens, rows, playlists, { data: jobs }, emergency] = await Promise.all([
+    loadScreens(supabase, org.id, walls),
     loadScheduleRows(supabase, org.id),
     loadPlaylists(supabase, org.id),
     supabase
@@ -31,9 +35,16 @@ export default async function ScreenPage(props: PageProps<"/o/[slug]/panels/[id]
       .eq("kind", "program")
       .order("created_at", { ascending: false })
       .limit(5),
+    loadEmergencyState(supabase, org.id),
   ]);
   const screen = screens.find((s) => s.id === id);
   if (!screen) notFound();
+  const [designParts, takeovers] = await Promise.all([
+    loadDesignParts(supabase, playlists),
+    takeoversFor(supabase, emergency.active, screens, walls),
+  ]);
+  const wall = walls.find((w) => w.members.some((m) => m.panelId === id));
+  const driver = screen.drivenBy ? screens.find((s) => s.id === screen.drivenBy) : null;
 
   const rules = rulesForScreen(rows, screen);
   const atParam = typeof search.at === "string" ? search.at : "";
@@ -65,7 +76,16 @@ export default async function ScreenPage(props: PageProps<"/o/[slug]/panels/[id]
             rules={rules}
             playlists={playlists}
             startAt={startAt}
+            slots={screen.slots}
+            designParts={designParts}
+            takeover={startAt ? null : (takeovers[screen.id] ?? null)}
           />
+          {wall && (
+            <p className="mt-2 text-xs text-silver">
+              Part of {wall.name}
+              {driver ? `, which ${driver.name}'s player drives as one wide picture. Plans for this screen come from the group.` : "."}
+            </p>
+          )}
           <form className="mt-4 flex flex-wrap items-end gap-2" method="get">
             <label className="block flex-1 text-sm">
               <span className="mb-1 block font-medium text-silver">Preview another time</span>

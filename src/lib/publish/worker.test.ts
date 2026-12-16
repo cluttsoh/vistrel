@@ -7,6 +7,11 @@ function fakeDb(jobs: PublishJob[], playerIds: Record<string, string>) {
   const updates: { id: string; values: Record<string, unknown> }[] = [];
   const db = {
     rpc: async () => ({ data: jobs, error: null }),
+    storage: {
+      from: () => ({
+        createSignedUrl: async (path: string) => ({ data: { signedUrl: `https://files.test/${path}` }, error: null }),
+      }),
+    },
     from: (table: string) => ({
       select: () => ({
         eq: (_col: string, panelId: string) => ({
@@ -14,6 +19,7 @@ function fakeDb(jobs: PublishJob[], playerIds: Record<string, string>) {
             data: table === "panel_vnnox" && playerIds[panelId] ? { player_id: playerIds[panelId] } : null,
             error: null,
           }),
+          order: async () => ({ data: [], error: null }),
         }),
       }),
       update: (values: Record<string, unknown>) => ({
@@ -82,5 +88,70 @@ describe("publish worker", () => {
 
   it("backs off 1, 2, 4, 8 minutes", () => {
     expect([1, 2, 3, 4].map(retryDelayMs)).toEqual([60_000, 120_000, 240_000, 480_000]);
+  });
+});
+
+describe("chained walls", () => {
+  const wall = {
+    id: "g1",
+    name: "Lobby wall",
+    wiring: "chained" as const,
+    members: [
+      { panelId: "panel-1", position: 0, widthPx: 1080, heightPx: 1920 },
+      { panelId: "panel-2", position: 1, widthPx: 1080, heightPx: 1920 },
+    ],
+  };
+  const draft = { name: "Wall", widthPx: 2160, heightPx: 1920, slides: [], scheduled: [], plannedThrough: "2026-12-23" };
+
+  it("sends a chained wall's program once, to its first screen's player", async () => {
+    const platform = new MockPlayerPlatform();
+    const built: string[] = [];
+    const { db } = fakeDb(
+      [
+        job({ id: "a", panel_id: "panel-2", kind: "program", payload: {} }),
+        job({ id: "b", panel_id: "panel-1", kind: "program", payload: {} }),
+      ],
+      {},
+    );
+    const res = await processPublishQueue(db, platform, {
+      walls: async () => [wall],
+      buildProgram: async (_db, id) => {
+        built.push(id);
+        return draft;
+      },
+    });
+    expect(res.succeeded).toBe(2);
+    expect(built).toEqual(["panel-1"]);
+    expect(platform.players.get("mock-panel-1")?.program?.widthPx).toBe(2160);
+    expect(platform.players.has("mock-panel-2")).toBe(false);
+  });
+});
+
+describe("emergency jobs", () => {
+  it("signs the stored picture and starts the takeover", async () => {
+    const platform = new MockPlayerPlatform();
+    const image = { path: "o1/emergency/a1/1080x1920.jpg", md5: "abc", bytes: 1234, width: 1080, height: 1920 };
+    const { db } = fakeDb([job({ kind: "emergency", payload: { image, duration_seconds: 1800 } })], {});
+    const res = await processPublishQueue(db, platform);
+    expect(res.succeeded).toBe(1);
+    const em = platform.players.get("mock-panel-1")?.emergency;
+    expect(em?.durationSeconds).toBe(1800);
+    expect(em?.slides[0].media.url).toBe("https://files.test/o1/emergency/a1/1080x1920.jpg");
+  });
+
+  it("skips a takeover whose alert already ended", async () => {
+    const platform = new MockPlayerPlatform();
+    const image = { path: "o1/e.jpg", md5: "abc", bytes: 1, width: 1080, height: 1920 };
+    // The fake returns no alert row, which reads as ended.
+    const { db } = fakeDb([job({ kind: "emergency", payload: { alert_id: "a1", image } })], {});
+    const res = await processPublishQueue(db, platform);
+    expect(res.succeeded).toBe(1);
+    expect(platform.players.get("mock-panel-1")?.emergency).toBeUndefined();
+  });
+
+  it("cancels a takeover", async () => {
+    const platform = new MockPlayerPlatform();
+    const { db } = fakeDb([job({ kind: "emergency", payload: { cancel: true } })], {});
+    expect((await processPublishQueue(db, platform)).succeeded).toBe(1);
   });
 });

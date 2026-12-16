@@ -1,11 +1,13 @@
 import Link from "next/link";
 import { Logo } from "@/components/ui";
+import { loadEmergencyState } from "@/lib/emergency/data";
 import { loadOrg } from "@/lib/tenant";
 import { TenantNav } from "./nav";
 
 export default async function TenantLayout(props: LayoutProps<"/o/[slug]">) {
   const { slug } = await props.params;
-  const { org, supportMode } = await loadOrg(slug);
+  const { supabase, org, supportMode } = await loadOrg(slug);
+  const { active: alert } = await loadEmergencyState(supabase, org.id);
 
   return (
     <div className="flex min-h-full flex-1 flex-col">
@@ -22,6 +24,15 @@ export default async function TenantLayout(props: LayoutProps<"/o/[slug]">) {
             Back to admin
           </Link>
         </div>
+      )}
+      {alert && (
+        <Link
+          href={`/o/${slug}/emergency`}
+          className="flex items-center justify-center gap-3 bg-red-700 px-4 py-2.5 text-center text-sm font-semibold text-white hover:bg-red-600"
+        >
+          <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-white" aria-hidden="true" />
+          {alert.name} message is on {alert.allScreens ? "every screen" : `${alert.panelIds.length} screen${alert.panelIds.length === 1 ? "" : "s"}`}. Tap to end it.
+        </Link>
       )}
       <header className="border-b border-line bg-midnight-2">
         <div className="flex items-center justify-between gap-4 px-4 pt-4 sm:px-6">

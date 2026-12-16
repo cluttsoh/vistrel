@@ -14,11 +14,23 @@ import {
   type ScheduleRule,
 } from "../schedule/resolve";
 import {
+  chainedWallOf,
+  leadOf,
+  slidesForSlot,
+  slotsFor,
+  wallGeometry,
+  type PartRef,
+  type Wall,
+  type WallSlot,
+} from "../schedule/walls";
+import {
   PlayerPlatformError,
+  type MediaAsset,
   type ProgramSlide,
   type PublishProgramInput,
   type ScheduledProgram,
 } from "../vnnox/types";
+import { loadWalls } from "./walls-db";
 
 /** How far ahead each publish plans. A daily refresh keeps it rolling. */
 export const PLAN_DAYS = 14;
@@ -62,31 +74,77 @@ export async function buildProgramForPanel(
   if (!panel?.org_id) throw new PlayerPlatformError("Screen is not assigned to an organization", { retryable: false });
 
   const timeZone = (panel.organizations as unknown as { time_zone: string } | null)?.time_zone ?? "America/New_York";
+  const walls = await loadWalls(db, panel.org_id);
+  // A chained wall is one wide canvas played by its first screen.
+  const chained = chainedWallOf(panel.id, walls);
+  const wall = chained && chained.members.length > 1 && leadOf(chained).panelId === panel.id ? chained : null;
+
   const rules = await rulesForPanel(db, panel.id, panel.org_id);
   const today = localMoment(now, timeZone).date;
   const windows = compileWindows(rules, today, PLAN_DAYS);
   const base = defaultRule(rules);
 
   const playlistIds = [...new Set([...(base ? [base.playlistId] : []), ...windows.keys()])];
-  const slidesByPlaylist = await loadSlides(db, playlistIds);
+  const { slides: rawByPlaylist, parts } = await loadSlides(db, playlistIds);
   const names = await playlistNames(db, playlistIds);
+
+  const fit = (list: PartSlide[]): ProgramSlide[] =>
+    wall ? wallSlides(list, wall, parts) : adapt(list, slotsFor(panel.id, walls), parts);
+  const slidesFor = (id: string) => fit(rawByPlaylist.get(id) ?? []);
 
   const scheduled: ScheduledProgram[] = [...windows.entries()]
     .map(([playlistId, list]) => ({
       name: names.get(playlistId) ?? "Playlist",
-      slides: slidesByPlaylist.get(playlistId) ?? [],
+      slides: slidesFor(playlistId),
       windows: list.map((w) => ({ startDate: w.date, endDate: w.date, startTime: w.startTime, endTime: w.endTime })),
     }))
     .filter((p) => p.slides.length > 0);
 
+  const size = wall
+    ? wallGeometry(wall)
+    : { widthPx: panel.width_px ?? 1080, heightPx: panel.height_px ?? 1920 };
+
   return {
-    name: `${panel.friendly_name ?? panel.serial_number} · ${today}`,
-    widthPx: panel.width_px ?? 1080,
-    heightPx: panel.height_px ?? 1920,
-    slides: base ? (slidesByPlaylist.get(base.playlistId) ?? []) : [],
+    name: `${wall ? wall.name : (panel.friendly_name ?? panel.serial_number)} · ${today}`,
+    widthPx: size.widthPx,
+    heightPx: size.heightPx,
+    slides: base ? slidesFor(base.playlistId) : [],
     scheduled,
     plannedThrough: addDays(today, PLAN_DAYS - 1),
   };
+}
+
+/** A slide plus, for designs made for screens side by side, which slice it is. */
+type PartSlide = ProgramSlide & { ref?: PartRef };
+/** Every slice of each multi-screen design, by design id, left to right. */
+type PartMap = Map<string, MediaAsset[]>;
+
+function strip({ ref: _ref, ...slide }: PartSlide): ProgramSlide {
+  void _ref;
+  return slide;
+}
+
+function adapt(list: PartSlide[], slots: WallSlot[], parts: PartMap): ProgramSlide[] {
+  return slidesForSlot(
+    list,
+    slots,
+    (s) => s.ref ?? null,
+    (s, designId, part) => {
+      const media = parts.get(designId)?.[part];
+      return media ? { ...s, media } : null;
+    },
+  ).map(strip);
+}
+
+/** One page per slide with each screen's picture side by side on the wide canvas. */
+function wallSlides(list: PartSlide[], wall: Wall, parts: PartMap): ProgramSlide[] {
+  const { offsets } = wallGeometry(wall);
+  const ordered = [...wall.members].sort((a, b) => a.position - b.position);
+  const perScreen = ordered.map((_, i) => adapt(list, [{ groupId: wall.id, size: ordered.length, position: i }], parts));
+  return perScreen[0].map((first, k) => ({
+    ...first,
+    tiles: ordered.map((m, i) => ({ media: perScreen[i][k].media, xPx: offsets[i], widthPx: m.widthPx })),
+  }));
 }
 
 async function playlistNames(db: SupabaseClient, ids: string[]) {
@@ -96,61 +154,105 @@ async function playlistNames(db: SupabaseClient, ids: string[]) {
   return new Map((data ?? []).map((p) => [p.id as string, p.name as string]));
 }
 
+interface MediaRow {
+  storage_path: string;
+  kind: "image" | "video";
+  md5: string | null;
+  bytes: number | null;
+  width_px: number | null;
+  height_px: number | null;
+  duration_ms: number | null;
+  design_id?: string | null;
+  design_part?: number | null;
+}
+
 interface ItemRow {
   playlist_id: string;
   position: number;
   duration_seconds: number;
   transition: "cut" | "fade";
-  media: {
-    storage_path: string;
-    kind: "image" | "video";
-    md5: string | null;
-    bytes: number | null;
-    width_px: number | null;
-    height_px: number | null;
-    duration_ms: number | null;
-  } | null;
+  media: MediaRow | null;
 }
 
+const MEDIA_COLUMNS = "storage_path, kind, md5, bytes, width_px, height_px, duration_ms";
+
 async function loadSlides(db: SupabaseClient, playlistIds: string[]) {
-  const out = new Map<string, ProgramSlide[]>();
-  if (playlistIds.length === 0) return out;
+  const out = new Map<string, PartSlide[]>();
+  const parts: PartMap = new Map();
+  if (playlistIds.length === 0) return { slides: out, parts };
 
-  const { data, error } = await db
-    .from("playlist_items")
-    .select("playlist_id, position, duration_seconds, transition, media(storage_path, kind, md5, bytes, width_px, height_px, duration_ms)")
-    .in("playlist_id", playlistIds)
-    .order("position");
-  if (error) throw new Error(error.message);
-  const rows = (data ?? []) as unknown as ItemRow[];
+  // media.design_id / design_part come with the graphics editor migration; read without them if it isn't applied.
+  const query = (cols: string) =>
+    db
+      .from("playlist_items")
+      .select(`playlist_id, position, duration_seconds, transition, media(${cols})`)
+      .in("playlist_id", playlistIds)
+      .order("position");
+  let res = await query(`${MEDIA_COLUMNS}, design_id, design_part`);
+  if (res.error) res = await query(MEDIA_COLUMNS);
+  if (res.error) throw new Error(res.error.message);
+  const rows = (res.data ?? []) as unknown as ItemRow[];
 
-  const paths = [...new Set(rows.map((r) => r.media?.storage_path).filter(Boolean) as string[])];
+  // Every slice of each design that appears, so each screen can get its own.
+  const designIds = [...new Set(rows.map((r) => r.media?.design_id).filter(Boolean) as string[])];
+  let siblings: MediaRow[] = [];
+  if (designIds.length > 0) {
+    const { data, error: sErr } = await db
+      .from("media")
+      .select(`${MEDIA_COLUMNS}, design_id, design_part`)
+      .in("design_id", designIds);
+    if (sErr) throw new Error(sErr.message);
+    siblings = (data ?? []) as MediaRow[];
+  }
+
+  const paths = [
+    ...new Set([...rows.map((r) => r.media?.storage_path), ...siblings.map((m) => m.storage_path)].filter(Boolean) as string[]),
+  ];
   const urls = new Map<string, string>();
   if (paths.length > 0) {
     const { data: signed, error: sErr } = await db.storage.from("media").createSignedUrls(paths, SIGNED_URL_SECONDS);
     if (sErr) throw new Error(sErr.message);
     for (const s of signed ?? []) if (s.path && s.signedUrl) urls.set(s.path, s.signedUrl);
   }
+  const asset = (m: MediaRow): MediaAsset | null => {
+    const url = urls.get(m.storage_path);
+    if (!url) return null;
+    return {
+      url,
+      md5: m.md5 ?? "",
+      sizeBytes: m.bytes ?? 0,
+      kind: m.kind,
+      widthPx: m.width_px ?? 0,
+      heightPx: m.height_px ?? 0,
+      durationMs: m.duration_ms ?? undefined,
+    };
+  };
+
+  const partCount = new Map<string, number>();
+  for (const m of siblings) {
+    if (!m.design_id || m.design_part == null) continue;
+    const a = asset(m);
+    const list = parts.get(m.design_id) ?? [];
+    if (a) list[m.design_part] = a;
+    parts.set(m.design_id, list);
+    partCount.set(m.design_id, Math.max(partCount.get(m.design_id) ?? 0, m.design_part + 1));
+  }
 
   for (const r of rows) {
     if (!r.media) continue;
-    const url = urls.get(r.media.storage_path);
-    if (!url) continue;
+    const media = asset(r.media);
+    if (!media) continue;
     const list = out.get(r.playlist_id) ?? [];
+    const n = r.media.design_id ? (partCount.get(r.media.design_id) ?? 1) : 1;
     list.push({
       durationSeconds: r.duration_seconds,
       transition: r.transition,
-      media: {
-        url,
-        md5: r.media.md5 ?? "",
-        sizeBytes: r.media.bytes ?? 0,
-        kind: r.media.kind,
-        widthPx: r.media.width_px ?? 0,
-        heightPx: r.media.height_px ?? 0,
-        durationMs: r.media.duration_ms ?? undefined,
-      },
+      media,
+      ...(r.media.design_id && r.media.design_part != null && n > 1
+        ? { ref: { designId: r.media.design_id, part: r.media.design_part, parts: n } }
+        : {}),
     });
     out.set(r.playlist_id, list);
   }
-  return out;
+  return { slides: out, parts };
 }

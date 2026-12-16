@@ -1,7 +1,10 @@
 import Link from "next/link";
 import { PanelSimulator } from "@/components/panel-simulator";
 import { ButtonLink, Card, PageHeader, StatusDot } from "@/components/ui";
-import { loadPlaylists, loadScheduleRows, loadScreens, rulesForScreen } from "@/lib/content/data";
+import { loadDesignParts, loadPlaylists, loadScheduleRows, loadScreens, rulesForScreen } from "@/lib/content/data";
+import { loadEmergencyState, takeoversFor } from "@/lib/emergency/data";
+import { loadWalls } from "@/lib/publish/walls-db";
+import type { Wall } from "@/lib/schedule/walls";
 import { loadOrg } from "@/lib/tenant";
 
 // "Now playing": one card per screen, each a live simulator of what the
@@ -10,10 +13,16 @@ export default async function TenantHome(props: PageProps<"/o/[slug]">) {
   const { slug } = await props.params;
   const { supabase, org, words } = await loadOrg(slug);
 
-  const [panels, rows, playlists] = await Promise.all([
-    loadScreens(supabase, org.id),
+  const walls = await loadWalls(supabase, org.id).catch(() => [] as Wall[]);
+  const [panels, rows, playlists, emergency] = await Promise.all([
+    loadScreens(supabase, org.id, walls),
     loadScheduleRows(supabase, org.id),
     loadPlaylists(supabase, org.id),
+    loadEmergencyState(supabase, org.id),
+  ]);
+  const [designParts, takeovers] = await Promise.all([
+    loadDesignParts(supabase, playlists),
+    takeoversFor(supabase, emergency.active, panels, walls),
   ]);
 
   return (
@@ -23,12 +32,9 @@ export default async function TenantHome(props: PageProps<"/o/[slug]">) {
       <div className="mb-8 grid gap-3 sm:grid-cols-3">
         <ButtonLink href={`/o/${slug}/playlists`} className="min-h-16 text-base">Change what&apos;s showing</ButtonLink>
         <ButtonLink href={`/o/${slug}/schedule`} variant="secondary" className="min-h-16 text-base">Plan ahead</ButtonLink>
-        <span
-          title="Emergency messages arrive in a later build step"
-          className="inline-flex min-h-16 cursor-not-allowed items-center justify-center rounded-lg bg-red-600/40 px-4 text-base font-semibold text-white/70"
-        >
-          Emergency
-        </span>
+        <ButtonLink href={`/o/${slug}/emergency`} variant="danger" className="min-h-16 text-base">
+          {emergency.active ? "Emergency message is on" : "Emergency"}
+        </ButtonLink>
       </div>
 
       {panels && panels.length > 0 ? (
@@ -42,6 +48,9 @@ export default async function TenantHome(props: PageProps<"/o/[slug]">) {
                   timeZone={org.time_zone}
                   rules={rulesForScreen(rows, p)}
                   playlists={playlists}
+                  slots={p.slots}
+                  designParts={designParts}
+                  takeover={takeovers[p.id] ?? null}
                   className="mx-auto max-w-[180px]"
                 />
               </div>

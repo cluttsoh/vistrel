@@ -114,7 +114,7 @@ export interface QrLayer extends LayerBase {
 /** Light rays, mountains, waves and other drawn scenery. */
 export interface ArtLayer extends LayerBase {
   kind: "art";
-  art: "rays" | "mountains" | "waves" | "candle" | "snow" | "stars" | "hills" | "cross" | "dots";
+  art: "rays" | "mountains" | "waves" | "candle" | "snow" | "stars" | "hills" | "cross" | "dots" | "hazard";
   colors: string[];
 }
 

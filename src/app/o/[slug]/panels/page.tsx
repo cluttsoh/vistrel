@@ -1,17 +1,44 @@
 import Link from "next/link";
+import { ConfirmButton } from "@/components/confirm-button";
+import { PanelSimulator } from "@/components/panel-simulator";
 import { Button, Card, PageHeader, StatusDot } from "@/components/ui";
+import { loadDesignParts, loadPlaylists, loadScheduleRows, loadScreens, rulesForScreen } from "@/lib/content/data";
+import { loadEmergencyState, takeoversFor } from "@/lib/emergency/data";
+import { loadWalls } from "@/lib/publish/walls-db";
+import { wallGeometry, type Wall } from "@/lib/schedule/walls";
 import { loadOrg } from "@/lib/tenant";
-import { renamePanel } from "./actions";
+import { deleteGroup, renamePanel } from "./actions";
+import { EditGroupToggle, GroupEditor } from "./group-editor";
 
 export default async function PanelsPage(props: PageProps<"/o/[slug]/panels">) {
   const { slug } = await props.params;
   const { supabase, org, canManage, words } = await loadOrg(slug);
 
-  const { data: panels } = await supabase
-    .from("panels")
-    .select("id, friendly_name, serial_number, model, status, width_px, height_px, firmware_version, last_seen_at, campuses(name)")
-    .eq("org_id", org.id)
-    .order("friendly_name");
+  const [{ data: panels }, walls, rows, playlists, emergency] = await Promise.all([
+    supabase
+      .from("panels")
+      .select("id, friendly_name, serial_number, model, status, width_px, height_px, firmware_version, last_seen_at, campuses(name)")
+      .eq("org_id", org.id)
+      .order("friendly_name"),
+    loadWalls(supabase, org.id).catch(() => [] as Wall[]),
+    loadScheduleRows(supabase, org.id),
+    loadPlaylists(supabase, org.id),
+    loadEmergencyState(supabase, org.id),
+  ]);
+  const screens = await loadScreens(supabase, org.id, walls);
+  const [designParts, takeovers] = await Promise.all([
+    loadDesignParts(supabase, playlists),
+    takeoversFor(supabase, emergency.active, screens, walls),
+  ]);
+  const screenById = new Map(screens.map((s) => [s.id, s]));
+  const wallOf = (panelId: string) => walls.find((w) => w.members.some((m) => m.panelId === panelId));
+  const picks = screens.map((s) => ({
+    id: s.id,
+    name: s.name,
+    widthPx: s.widthPx,
+    heightPx: s.heightPx,
+    groupId: wallOf(s.id)?.id ?? null,
+  }));
 
   return (
     <>
@@ -37,6 +64,14 @@ export default async function PanelsPage(props: PageProps<"/o/[slug]/panels">) {
                 ) : (
                   <p className="font-semibold">{p.friendly_name ?? p.serial_number}</p>
                 )}
+                {wallOf(p.id) && (
+                  <p className="mt-2 text-xs text-silver">
+                    Part of {wallOf(p.id)!.name}
+                    {screenById.get(p.id)?.drivenBy
+                      ? `, played by ${screenById.get(screenById.get(p.id)!.drivenBy!)?.name ?? "the first screen"}'s player`
+                      : ""}
+                  </p>
+                )}
                 <p className="mt-2 text-xs text-muted">
                   {(p.campuses as unknown as { name: string } | null)?.name ?? `No ${words.site}`} · Serial {p.serial_number}
                   {p.model ? ` · ${p.model}` : ""}
@@ -59,6 +94,86 @@ export default async function PanelsPage(props: PageProps<"/o/[slug]/panels">) {
           </Card>
         )}
       </div>
+
+      <section className="mt-10">
+        <h2 className="text-xl font-bold">Screens side by side</h2>
+        <p className="mt-1 text-sm text-muted">
+          Group screens that hang next to each other. Make one wide design for the group and each screen shows its part,
+          and plans aimed at the group reach every screen in it.
+        </p>
+        <div className="mt-4 space-y-3">
+          {walls.map((w) => {
+            const ordered = [...w.members].sort((a, b) => a.position - b.position);
+            const g = wallGeometry(w);
+            return (
+              <Card key={w.id}>
+                <div className="flex flex-wrap items-start justify-between gap-4">
+                  <div>
+                    <p className="font-semibold">{w.name}</p>
+                    <p className="text-xs text-muted">
+                      {ordered.length} screens · {g.widthPx}×{g.heightPx}px ·{" "}
+                      {w.wiring === "chained" ? "chained with HDMI, one player" : "each screen has its own player"}
+                    </p>
+                  </div>
+                  {canManage && (
+                    <div className="flex items-center gap-4">
+                      <form action={deleteGroup}>
+                        <input type="hidden" name="slug" value={slug} />
+                        <input type="hidden" name="id" value={w.id} />
+                        <ConfirmButton message={`Remove the group “${w.name}”? Plans aimed at the group are removed too. The screens stay.`}>
+                          Remove
+                        </ConfirmButton>
+                      </form>
+                    </div>
+                  )}
+                </div>
+                <div className="mt-4 rounded-xl bg-gradient-to-b from-midnight-3 to-midnight p-4">
+                  <div className="mx-auto flex items-end gap-1" style={{ maxWidth: Math.min(640, 150 * ordered.length) }}>
+                    {ordered.map((m) => {
+                      const s = screenById.get(m.panelId);
+                      if (!s) return null;
+                      return (
+                        <div key={m.panelId} style={{ flex: `${m.widthPx} 1 0` }} className="min-w-0">
+                          <PanelSimulator
+                            widthPx={s.widthPx}
+                            heightPx={s.heightPx}
+                            timeZone={org.time_zone}
+                            rules={rulesForScreen(rows, s)}
+                            playlists={playlists}
+                            slots={s.slots}
+                            designParts={designParts}
+                            takeover={takeovers[s.id] ?? null}
+                            caption={false}
+                          />
+                          <p className="mt-1 truncate text-center text-xs text-muted">{s.name}</p>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+                {canManage && (
+                  <EditGroupToggle
+                    slug={slug}
+                    screens={picks}
+                    group={{ id: w.id, name: w.name, wiring: w.wiring, panelIds: ordered.map((m) => m.panelId) }}
+                  />
+                )}
+              </Card>
+            );
+          })}
+          {walls.length === 0 && (
+            <Card>
+              <p className="text-sm text-muted">No groups yet.</p>
+            </Card>
+          )}
+          {canManage && screens.length > 1 && (
+            <Card>
+              <h3 className="mb-3 font-semibold">New group</h3>
+              <GroupEditor slug={slug} screens={picks} />
+            </Card>
+          )}
+        </div>
+      </section>
     </>
   );
 }

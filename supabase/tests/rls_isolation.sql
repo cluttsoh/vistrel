@@ -269,6 +269,64 @@ select _t.expect_error($q$
 reset role;
 
 -- ---------------------------------------------------------------------------
+-- Emergency messages and screens side by side
+-- ---------------------------------------------------------------------------
+set local role authenticated;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000a', true);
+-- Alice (owner) starts an alert on her screen; a second one replaces it.
+select public.start_emergency('a0000000-0000-0000-0000-000000000000', 'lockdown', 'LOCKDOWN', 'Stay where you are.', true,
+  array['a1000000-0000-0000-0000-000000000000']::uuid[], array['a1000000-0000-0000-0000-000000000000']::uuid[],
+  '{"640x1920": {"path": "a0000000-0000-0000-0000-000000000000/emergency/x/640x1920.jpg"}}', 30);
+select public.start_emergency('a0000000-0000-0000-0000-000000000000', 'weather', 'SEVERE WEATHER', '', true,
+  array['a1000000-0000-0000-0000-000000000000']::uuid[], array['a1000000-0000-0000-0000-000000000000']::uuid[],
+  '{"640x1920": {"path": "a0000000-0000-0000-0000-000000000000/emergency/y/640x1920.jpg"}}', null);
+select _t.expect_count('select 1 from public.emergency_alerts where ended_at is null', 1);
+select _t.expect_count('select 1 from public.emergency_alerts', 2);
+-- Not on Beta's screen, not with a picture from Beta's folder, not straight into the table.
+select _t.expect_error($q$
+  select public.start_emergency('a0000000-0000-0000-0000-000000000000', 'lockdown', 'X', '', false,
+    array['b1000000-0000-0000-0000-000000000000']::uuid[], array['b1000000-0000-0000-0000-000000000000']::uuid[], '{}', 5)$q$, '42501');
+select _t.expect_error($q$
+  select public.start_emergency('a0000000-0000-0000-0000-000000000000', 'lockdown', 'X', '', true,
+    array['a1000000-0000-0000-0000-000000000000']::uuid[], array['a1000000-0000-0000-0000-000000000000']::uuid[],
+    '{"640x1920": {"path": "b0000000-0000-0000-0000-000000000000/x.jpg"}}', 5)$q$, '42501');
+select _t.expect_error($q$
+  insert into public.emergency_alerts (org_id, preset, headline, all_screens, panel_ids, sent_to, images)
+  values ('a0000000-0000-0000-0000-000000000000', 'custom', 'X', true, '{}', '{}', '{}')$q$, '42501');
+-- Bob (Beta) cannot start one for Alpha, see Alpha's, or end it.
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', true);
+select _t.expect_error($q$
+  select public.start_emergency('a0000000-0000-0000-0000-000000000000', 'lockdown', 'X', '', true,
+    array['a1000000-0000-0000-0000-000000000000']::uuid[], array['a1000000-0000-0000-0000-000000000000']::uuid[], '{}', 5)$q$, '42501');
+select _t.expect_count('select 1 from public.emergency_alerts', 0);
+reset role;
+select set_config('_t.alert', (select id::text from public.emergency_alerts where ended_at is null), true);
+set local role authenticated;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', true);
+select _t.expect_error(format('select public.end_emergency(%L)', current_setting('_t.alert')), '42501');
+-- Cara (contributor) can see it but not end it; Alice ends it.
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', true);
+select _t.expect_count('select 1 from public.emergency_alerts where ended_at is null', 1);
+select _t.expect_error(format('select public.end_emergency(%L)', current_setting('_t.alert')), '42501');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000a', true);
+select _t.expect_count(format('select 1 where public.end_emergency(%L)', current_setting('_t.alert')), 1);
+select _t.expect_count(format('select 1 where public.end_emergency(%L)', current_setting('_t.alert')), 0);
+select _t.expect_count('select 1 from public.emergency_alerts where ended_at is null', 0);
+-- Groups: a wall can be chained; a screen belongs to one group only.
+insert into public.panel_groups (id, org_id, name, wiring)
+values ('a5000000-0000-0000-0000-000000000000', 'a0000000-0000-0000-0000-000000000000', 'Lobby wall', 'chained'),
+       ('a6000000-0000-0000-0000-000000000000', 'a0000000-0000-0000-0000-000000000000', 'Other', 'separate');
+insert into public.panel_group_members (group_id, org_id, panel_id, position)
+values ('a5000000-0000-0000-0000-000000000000', 'a0000000-0000-0000-0000-000000000000', 'a1000000-0000-0000-0000-000000000000', 0);
+select _t.expect_error($q$
+  insert into public.panel_group_members (group_id, org_id, panel_id, position)
+  values ('a6000000-0000-0000-0000-000000000000', 'a0000000-0000-0000-0000-000000000000', 'a1000000-0000-0000-0000-000000000000', 0)$q$, '23505');
+select _t.expect_error($q$
+  update public.panel_groups set wiring = 'sideways' where id = 'a5000000-0000-0000-0000-000000000000'$q$, '23514');
+delete from public.panel_groups where org_id = 'a0000000-0000-0000-0000-000000000000';
+reset role;
+
+-- ---------------------------------------------------------------------------
 -- Roles inside a tenant
 -- ---------------------------------------------------------------------------
 set local role authenticated;

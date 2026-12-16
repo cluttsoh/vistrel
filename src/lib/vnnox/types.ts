@@ -20,6 +20,19 @@ export interface ProgramSlide {
   media: MediaAsset;
   durationSeconds: number;
   transition: "cut" | "fade";
+  /**
+   * For one player driving several daisy-chained screens: one picture per
+   * screen, placed side by side on the wide canvas. When set, `media` is the
+   * first tile and the tiles are what plays.
+   */
+  tiles?: SlideTile[];
+}
+
+export interface SlideTile {
+  media: MediaAsset;
+  /** Left edge and width on the program canvas, in pixels. */
+  xPx: number;
+  widthPx: number;
 }
 
 export interface ProgramWindow {

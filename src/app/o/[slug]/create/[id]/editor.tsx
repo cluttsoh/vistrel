@@ -368,11 +368,14 @@ export function Editor({ slug, orgId, brand, initialDoc, initialName, designId: 
         candle: ["#FFF8EA", "#FFA733"],
         cross: [brand.light],
         dots: [lighten(brand.secondary, 0.3)],
+        hazard: ["rgba(255,184,35,0.9)"],
       };
       const tall = art === "candle" || art === "cross";
       const box = tall
         ? centred(art === "candle" ? 460 * k : 160 * k, art === "candle" ? 700 * k : 300 * k)
-        : art === "rays" || art === "snow" || art === "stars"
+        : art === "hazard"
+          ? { x: 0, y: H - 80 * k, w: W, h: 80 * k }
+          : art === "rays" || art === "snow" || art === "stars"
           ? { x: 0, y: 0, w: W, h: H }
           : { x: 0, y: H * 0.6, w: W, h: H * 0.4 };
       addLayer({ id: newId(), kind: "art", name: art[0].toUpperCase() + art.slice(1), art, colors: colors[art], ...box });
@@ -583,6 +586,7 @@ export function Editor({ slug, orgId, brand, initialDoc, initialName, designId: 
                 <option value="candle">Candle</option>
                 <option value="cross">Cross</option>
                 <option value="dots">Dot pattern</option>
+                <option value="hazard">Warning stripes</option>
               </select>
             </label>
           </Panel>
