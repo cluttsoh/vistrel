@@ -3,6 +3,7 @@
 import type { Config } from "@netlify/functions";
 import { createClient } from "@supabase/supabase-js";
 import { processPublishQueue } from "../../src/lib/publish/worker";
+import { processPanelRegistry } from "../../src/lib/publish/registry";
 import { createPlayerPlatform } from "../../src/lib/vnnox/index";
 
 const publishWorker = async () => {
@@ -30,6 +31,14 @@ const publishWorker = async () => {
 
   const result = await processPublishQueue(db, platform);
   if (result.claimed > 0) console.log("publish-worker", result);
+
+  // Add newly registered serials to the VNNOX account and link player IDs.
+  try {
+    const registry = await processPanelRegistry(db, platform);
+    if (registry.sent > 0 || registry.linked > 0) console.log("panel-registry", registry);
+  } catch (err) {
+    console.warn("panel-registry failed", (err as Error).message);
+  }
 };
 
 export default publishWorker;

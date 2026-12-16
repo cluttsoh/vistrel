@@ -36,7 +36,11 @@ suspension, invitations, support sessions and the queue. It passed locally and o
 src/app/login, auth/*        sign-in (password, magic link, Google), callbacks, sign-out
 src/app/o                    organization picker (accepts pending invitations)
 src/app/o/[slug]/*           tenant portal: Now playing, Screens (+ simulator), Create, Library, Playlists, Plan ahead, Brand kit, Settings
-src/app/admin/*              staff admin: fleet, organizations, view-as/assist, panel registry, audit log
+src/app/admin/*              staff admin: fleet, organizations (people, campuses, details, demo church), view-as/assist,
+                             panel registry + panel page (NovaStar registration), staff accounts, audit log
+src/app/account              name and password for any signed-in user
+src/lib/admin/*              accounts/invites/sign-in links, NovaStar registry state for staff pages
+src/lib/publish/registry.ts  sends queued iot-add registrations, links player IDs by serial number
 src/app/api/vnnox/callback   VNNOX screenshot/status callbacks (stub)
 src/lib/supabase/*           browser, server, proxy and service-role clients
 src/lib/vnnox/*              PlayerPlatform interface, mock, live transport, signing, rate limiter
@@ -76,8 +80,12 @@ TEST_DATABASE_URL=postgres://... npm run db:test   # migrations + RLS tests on a
 - Authentication > URL Configuration: Site URL `https://vistrel.cloud`; redirect URLs `https://vistrel.cloud/**`, `https://vistrelcloud.netlify.app/**`, `https://*--vistrelcloud.netlify.app/**` (deploy previews), `http://localhost:3000/**`.
 - Authentication > Emails: point the Invite and Magic Link templates at
   `{{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&type=invite&next=/o` (use `type=magiclink` for magic links) so links work on any device.
-- First staff account: invite yourself from Authentication > Users, sign in once, then in the SQL Editor run
+- First staff account only: invite yourself from Authentication > Users, sign in once, then in the SQL Editor run
   `insert into public.platform_staff (user_id, role) select id, 'platform_owner' from auth.users where email = 'you@example.com';`
+  Every later staff member is added from **Admin > Staff**.
+- Email: Supabase's built-in mailer only sends a few emails an hour and only to the project's own team.
+  Before real customers, set up custom SMTP (Authentication > Emails > SMTP settings). Until then staff
+  use "Sign-in link" next to a person in the admin and send it themselves; people can set a password at `/account`.
 
 ## VNNOX status
 
@@ -103,6 +111,13 @@ enterprise authentication (business license upload); the adapter raises
 `VnnoxPermissionError` (not retried). VNNOX has no playlist priorities, so the base playlist's
 pages get schedules for every gap the scheduled programs leave, then all day after the
 planned horizon. Fades are sent as cuts: the fade effect's name is not in the public docs.
+
+Panel registration: registering a NovaStar serial in the admin queues it (`panel_vnnox.registration`).
+The worker sends queued serials with `iot-add`; while enterprise auth is pending VNNOX answers 403 and the
+panel shows "Waiting for NovaStar approval" (one button re-sends them all). In live mode the worker
+looks unbound serials up in `GET /v2/player/list` every 15 minutes and links the player ID. Mock mode
+marks registrations "simulated" and never writes fake player IDs. `panels.vendor` is `novastar` or
+`huidu` (reserved; Huidu panels sit in the registry but nothing is sent).
 
 Check credentials without changing anything: `VNNOX_APP_KEY=... VNNOX_APP_SECRET=... npm run vnnox:check`.
 

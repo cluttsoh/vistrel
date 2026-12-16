@@ -4,13 +4,10 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { requireStaff } from "@/lib/auth";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { ensureAccount, isMissingColumn, writeStaffAudit } from "@/lib/admin/accounts";
 
 function slugify(value: string) {
   return value.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 48);
-}
-
-function siteUrl() {
-  return process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3000";
 }
 
 export async function createOrganization(formData: FormData) {
@@ -29,14 +26,11 @@ export async function createOrganization(formData: FormData) {
   });
   if (error) redirect(`/admin/organizations?error=${encodeURIComponent(error.message)}`);
 
-  // Send the Supabase invite email. If the person already has an account this
-  // fails harmlessly; their invitation is accepted the next time they sign in.
-  await createAdminClient().auth.admin.inviteUserByEmail(ownerEmail, {
-    redirectTo: `${siteUrl()}/auth/callback?next=/o`,
-  });
-
-  // TODO(vnnox): create the matching VNNOX workgroup once the live adapter supports it.
-  redirect(`/admin/organizations/${orgId}`);
+  // Create the owner's account and try to email the invitation. If the email
+  // can't go out, the page says so and offers a sign-in link to copy.
+  const account = await ensureAccount(ownerEmail);
+  const notice = account.email === "sent" ? `Invitation emailed to ${ownerEmail}.` : `${ownerEmail} is invited as owner. ${account.note}`;
+  redirect(`/admin/organizations/${orgId}?notice=${encodeURIComponent(notice)}`);
 }
 
 export async function setOrganizationStatus(formData: FormData) {
@@ -73,23 +67,42 @@ export async function endSupport(formData: FormData) {
 }
 
 export async function registerPanels(formData: FormData) {
-  const { supabase } = await requireStaff("platform_owner", "support", "installer");
+  const { supabase, userId } = await requireStaff("platform_owner", "support", "installer");
   const serials = String(formData.get("serials") ?? "")
     .split(/[\s,]+/)
     .map((s) => s.trim())
     .filter(Boolean);
   const width = Number(formData.get("width_px")) || null;
   const height = Number(formData.get("height_px")) || null;
-  const { error } = await supabase.rpc("admin_register_panels", {
+  const vendor = formData.get("vendor") === "huidu" ? "huidu" : "novastar";
+  const { data: panels, error } = await supabase.rpc("admin_register_panels", {
     serials,
     target_org: String(formData.get("org_id") || "") || null,
     panel_model: String(formData.get("model") || "") || null,
     panel_width: width,
     panel_height: height,
   });
-  if (error) redirect(`/admin/panels?error=${encodeURIComponent(error.message)}`);
-  // TODO(vnnox): bind the serials to our VNNOX account (POST /v2/player/iot-add) via the publish worker.
+  if (error) {
+    const message = error.code === "23505" ? "One of those serial numbers is already in the registry." : error.message;
+    redirect(`/admin/panels?error=${encodeURIComponent(message)}`);
+  }
+
+  // Record the vendor, and queue NovaStar panels to be added to our VNNOX account
+  // (POST /v2/player/iot-add). The publish worker sends them; until NovaStar approves
+  // our enterprise account they wait as "waiting for NovaStar approval".
+  const ids = ((panels ?? []) as { id: string }[]).map((p) => p.id);
+  const admin = createAdminClient();
+  let note = "";
+  const { error: vendorError } = await admin.from("panels").update({ vendor }).in("id", ids);
+  if (isMissingColumn(vendorError)) {
+    note = " Paste staff_setup.sql in Supabase to turn on vendor and NovaStar registration tracking.";
+  } else if (vendor === "novastar") {
+    await admin.from("panel_vnnox").update({ registration: "queued" }).in("panel_id", ids);
+  }
+  await writeStaffAudit({ orgId: null, actorId: userId, action: "panel.register", entityType: "panels", details: { serials: serials.length, vendor } }, admin);
   revalidatePath("/admin/panels");
+  const queued = vendor === "novastar" && !note ? " Queued to be added to the NovaStar account." : "";
+  redirect(`/admin/panels?notice=${encodeURIComponent(`Registered ${ids.length} panel${ids.length === 1 ? "" : "s"}.${queued}${note}`)}`);
 }
 
 export async function assignPanel(formData: FormData) {
@@ -99,6 +112,7 @@ export async function assignPanel(formData: FormData) {
     target_org: String(formData.get("org_id") || "") || null,
     new_friendly_name: String(formData.get("friendly_name") || "") || null,
   });
-  if (error) redirect(`/admin/panels?error=${encodeURIComponent(error.message)}`);
-  revalidatePath("/admin/panels");
+  const back = String(formData.get("back") || "/admin/panels");
+  if (error) redirect(`${back}?error=${encodeURIComponent(error.message)}`);
+  revalidatePath(back);
 }
