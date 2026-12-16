@@ -4,6 +4,8 @@ import { ConfirmButton } from "@/components/confirm-button";
 import { Button, Card, Field, Notice, PageHeader, Select, StatusDot } from "@/components/ui";
 import { requireStaff } from "@/lib/auth";
 import { loadRegistryState, novaStarLabel, toneClass } from "@/lib/admin/panels";
+import { controllerLabel, loadCatalog, sourceLabel } from "@/lib/admin/catalog";
+import { createAdminClient } from "@/lib/supabase/admin";
 import { assignPanel } from "../../actions";
 import { bindPlayer, queueRegistration, retirePanel, updatePanel } from "../../setup-actions";
 
@@ -25,6 +27,15 @@ export default async function PanelDetail(props: PageProps<"/admin/panels/[id]">
     loadRegistryState([panel.id]),
     supabase.from("publish_jobs").select("id, kind, status, last_error, created_at").eq("panel_id", panel.id).order("created_at", { ascending: false }).limit(5),
   ]);
+  const catalog = await loadCatalog({ includeRetired: true });
+  let link: { model_id: string | null; model_source_id: string | null } | null = null;
+  if (catalog.dbReady) {
+    const { data } = await createAdminClient().from("panels").select("model_id, model_source_id").eq("id", panel.id).maybeSingle();
+    link = data;
+  }
+  const catalogWas = link?.model_id ? `${link.model_id}:${link.model_source_id ?? ""}` : "";
+  const linkedModel = catalog.models.find((m) => m.id === link?.model_id);
+  const linkedSource = linkedModel?.sources.find((s) => s.id === link?.model_source_id);
   const state = registry.byPanel.get(panel.id);
   const vendor = registry.vendorByPanel.get(panel.id) ?? "novastar";
   const ns = novaStarLabel(state, vendor);
@@ -48,7 +59,37 @@ export default async function PanelDetail(props: PageProps<"/admin/panels/[id]">
           <form action={updatePanel} className="space-y-3">
             <input type="hidden" name="id" value={panel.id} />
             <Field label="Name" name="friendly_name" defaultValue={panel.friendly_name ?? ""} placeholder="Lobby left" />
-            <Field label="Model" name="model" defaultValue={panel.model ?? ""} placeholder="TU15 Pro" />
+            {catalog.dbReady && catalog.models.length > 0 ? (
+              <>
+                <input type="hidden" name="catalog_was" value={catalogWas} />
+                {link?.model_id && <input type="hidden" name="model" value={panel.model ?? ""} />}
+                <Select label="Catalog model" name="catalog" defaultValue={catalogWas}>
+                  <option value="">Not in the catalog{panel.model && !link?.model_id ? ` (${panel.model})` : ""}</option>
+                  {catalog.models
+                    .filter((m) => m.status === "active" || m.id === link?.model_id)
+                    .map((m) =>
+                      m.sources.length === 0 ? (
+                        <option key={m.id} value={`${m.id}:`}>{m.code} · {m.name}</option>
+                      ) : (
+                        m.sources.map((s) => (
+                          <option key={s.id} value={`${m.id}:${s.id}`}>
+                            {m.code} · {m.name}, built by {sourceLabel(s)}{s.is_current ? "" : " (older source)"}
+                          </option>
+                        ))
+                      ),
+                    )}
+                </Select>
+                {linkedModel && (
+                  <p className="-mt-1 text-xs text-muted">
+                    <Link href={`/admin/catalog/${linkedModel.id}`} className="text-cloud hover:underline">{linkedModel.name}</Link>
+                    {linkedSource ? ` · ${sourceLabel(linkedSource)} · ${controllerLabel(linkedSource)}` : ""}
+                  </p>
+                )}
+                {!link?.model_id && <Field label="Model name (not in the catalog)" name="model" defaultValue={panel.model ?? ""} placeholder="TU15 Pro" />}
+              </>
+            ) : (
+              <Field label="Model" name="model" defaultValue={panel.model ?? ""} placeholder="TU15 Pro" />
+            )}
             <div className="grid grid-cols-2 gap-3">
               <Field label="Width (px)" name="width_px" type="number" min={1} defaultValue={panel.width_px ?? ""} />
               <Field label="Height (px)" name="height_px" type="number" min={1} defaultValue={panel.height_px ?? ""} />
@@ -66,7 +107,7 @@ export default async function PanelDetail(props: PageProps<"/admin/panels/[id]">
               </Select>
             )}
             <Button variant="secondary" className="w-full">Save panel</Button>
-            <p className="text-xs text-muted">The size is the panel&apos;s pixels. Saving re-sends its content at that size.</p>
+            <p className="text-xs text-muted">The size is the panel&apos;s pixels. Picking a catalog model fills it in. Saving re-sends its content at that size.</p>
           </form>
         </Card>
 

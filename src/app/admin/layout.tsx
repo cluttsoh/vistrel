@@ -6,6 +6,7 @@ const nav = [
   { href: "/admin", label: "Fleet" },
   { href: "/admin/organizations", label: "Organizations" },
   { href: "/admin/panels", label: "Panel registry" },
+  { href: "/admin/catalog", label: "Panel catalog" },
   { href: "/admin/audit", label: "Audit log" },
   { href: "/admin/staff", label: "Staff", ownerOnly: true },
 ];

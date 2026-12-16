@@ -2,6 +2,7 @@ import Link from "next/link";
 import { Button, Card, Field, Notice, PageHeader, Select, StatusDot } from "@/components/ui";
 import { requireStaff } from "@/lib/auth";
 import { loadRegistryState, novaStarLabel, toneClass } from "@/lib/admin/panels";
+import { loadCatalog, modelLabel, sizeLabel } from "@/lib/admin/catalog";
 import { assignPanel, registerPanels } from "../actions";
 import { lookUpPlayersNow, queueRegistration } from "../setup-actions";
 
@@ -14,7 +15,10 @@ export default async function PanelRegistry(props: PageProps<"/admin/panels">) {
     supabase.from("organizations").select("id, name").eq("status", "active").order("name"),
   ]);
   const canEdit = staffRole !== "read_only";
-  const registry = canEdit ? await loadRegistryState((panels ?? []).map((p) => p.id)) : null;
+  const [registry, catalog] = canEdit
+    ? await Promise.all([loadRegistryState((panels ?? []).map((p) => p.id)), loadCatalog()])
+    : [null, null];
+  const models = catalog?.models ?? [];
   const waiting = registry ? [...registry.byPanel.values()].filter((s) => !s.playerId && (s.registration === "waiting_approval" || s.registration === "failed")).length : 0;
   const live = process.env.VNNOX_MODE === "live";
 
@@ -102,15 +106,32 @@ export default async function PanelRegistry(props: PageProps<"/admin/panels">) {
                 <textarea name="serials" required rows={4} placeholder="One per line, up to 100"
                   className="w-full rounded-lg border border-line bg-midnight p-3 font-mono text-sm focus:border-cloud focus:outline-none" />
               </label>
-              <Select label="Player brand" name="vendor" defaultValue="novastar">
-                <option value="novastar">NovaStar (VNNOX)</option>
-                <option value="huidu">Huidu (not supported yet: registry only)</option>
-              </Select>
-              <Field label="Model" name="model" placeholder="TU15 Pro" />
-              <div className="grid grid-cols-2 gap-3">
-                <Field label="Width (px)" name="width_px" type="number" min={1} />
-                <Field label="Height (px)" name="height_px" type="number" min={1} />
-              </div>
+              {models.length > 0 && (
+                <Select label="Model" name="model_id" defaultValue={models[0].id}>
+                  {models.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {modelLabel(m)}{m.current && sizeLabel(m.current) ? ` (${sizeLabel(m.current)})` : ""}{m.current?.controller_platform === "huidu" ? " · Huidu" : ""}
+                    </option>
+                  ))}
+                  <option value="">Not in the catalog (enter by hand below)</option>
+                </Select>
+              )}
+              {models.length > 0 && <p className="-mt-2 text-xs text-muted">Size and player brand fill in from the model. <Link href="/admin/catalog" className="text-cloud hover:underline">Catalog</Link></p>}
+              <details open={models.length === 0} className="space-y-3 rounded-lg border border-line p-3">
+                <summary className="cursor-pointer text-sm text-silver">{models.length > 0 ? "Not in the catalog?" : "Panel details"}</summary>
+                <div className="mt-3 space-y-3">
+                  <Select label="Player brand" name="vendor" defaultValue="novastar">
+                    <option value="novastar">NovaStar (VNNOX)</option>
+                    <option value="huidu">Huidu (not supported yet: registry only)</option>
+                  </Select>
+                  <Field label="Model name" name="model" placeholder="TU15 Pro" />
+                  <div className="grid grid-cols-2 gap-3">
+                    <Field label="Width (px)" name="width_px" type="number" min={1} />
+                    <Field label="Height (px)" name="height_px" type="number" min={1} />
+                  </div>
+                  {models.length > 0 && <p className="text-xs text-muted">Only used when Model is set to &ldquo;Not in the catalog&rdquo;.</p>}
+                </div>
+              </details>
               <Select label="Assign to" name="org_id" defaultValue="">
                 <option value="">Leave unassigned</option>
                 {(orgs ?? []).map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}

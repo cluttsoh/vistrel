@@ -130,6 +130,9 @@ select _t.expect_count('select id, status from public.publish_jobs', 1);
 select _t.expect_error('select * from public.panel_vnnox', '42501');
 select _t.expect_error('select * from public.organization_vnnox', '42501');
 select _t.expect_error('select * from public.vnnox_call_log', '42501');
+-- Panel catalog (vendors, costs) is staff/service only.
+select _t.expect_error('select * from public.panel_models', '42501');
+select _t.expect_error('select * from public.panel_model_sources', '42501');
 select _t.expect_error('select payload from public.publish_jobs', '42501');
 select _t.expect_error('select * from public.claim_publish_jobs(1)', '42501');
 

@@ -3,6 +3,7 @@ import { Button, Card, Field, Notice, PageHeader, Select, StatusDot } from "@/co
 import { requireStaff } from "@/lib/auth";
 import { createOrganization } from "../actions";
 import { createDemoOrganization } from "../setup-actions";
+import { loadCatalog, modelLabel, sizeLabel } from "@/lib/admin/catalog";
 
 export default async function OrganizationsPage(props: PageProps<"/admin/organizations">) {
   const { supabase, staffRole } = await requireStaff();
@@ -13,6 +14,7 @@ export default async function OrganizationsPage(props: PageProps<"/admin/organiz
     .order("name");
 
   const canCreate = staffRole === "platform_owner" || staffRole === "support";
+  const models = canCreate ? (await loadCatalog()).models.filter((m) => m.current && sizeLabel(m.current)) : [];
 
   return (
     <>
@@ -66,11 +68,30 @@ export default async function OrganizationsPage(props: PageProps<"/admin/organiz
             <p className="mb-4 text-xs text-muted">For sales demos and training: you become its owner and its screens are simulated (no real panel needed).</p>
             <form action={createDemoOrganization} className="space-y-4">
               <Field label="Name" name="name" defaultValue="Demo Church" />
-              <div className="grid grid-cols-3 gap-3">
-                <Field label="Screens" name="screens" type="number" min={1} max={6} defaultValue={2} />
-                <Field label="Width" name="width_px" type="number" min={1} defaultValue={1080} />
-                <Field label="Height" name="height_px" type="number" min={1} defaultValue={1920} />
-              </div>
+              {models.length > 0 ? (
+                <>
+                  <div className="grid grid-cols-[90px_1fr] gap-3">
+                    <Field label="Screens" name="screens" type="number" min={1} max={6} defaultValue={2} />
+                    <Select label="Panel model" name="model_id" defaultValue={(models.find((m) => m.code === "VP-P15") ?? models[0]).id}>
+                      {models.map((m) => <option key={m.id} value={m.id}>{modelLabel(m)} ({sizeLabel(m.current!)})</option>)}
+                      <option value="">Custom size (below)</option>
+                    </Select>
+                  </div>
+                  <details className="rounded-lg border border-line p-3">
+                    <summary className="cursor-pointer text-sm text-silver">Custom size</summary>
+                    <div className="mt-3 grid grid-cols-2 gap-3">
+                      <Field label="Width" name="width_px" type="number" min={1} defaultValue={1080} />
+                      <Field label="Height" name="height_px" type="number" min={1} defaultValue={1920} />
+                    </div>
+                  </details>
+                </>
+              ) : (
+                <div className="grid grid-cols-3 gap-3">
+                  <Field label="Screens" name="screens" type="number" min={1} max={6} defaultValue={2} />
+                  <Field label="Width" name="width_px" type="number" min={1} defaultValue={1080} />
+                  <Field label="Height" name="height_px" type="number" min={1} defaultValue={1920} />
+                </div>
+              )}
               <Field label="Time zone" name="time_zone" defaultValue="America/New_York" />
               <Button variant="secondary" className="w-full">Create demo church</Button>
             </form>
