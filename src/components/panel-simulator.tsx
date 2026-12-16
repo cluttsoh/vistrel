@@ -8,12 +8,15 @@ import {
   rotationIndex,
   type ScheduleRule,
 } from "@/lib/schedule/resolve";
+import { slidesForSlot, type WallSlot } from "@/lib/schedule/walls";
 
 export interface SimulatorSlide {
   url: string;
   kind: "image" | "video";
   durationSeconds: number;
   transition: "cut" | "fade";
+  designId?: string;
+  designPart?: number;
 }
 
 export interface SimulatorPlaylist {
@@ -33,9 +36,38 @@ interface Props {
   playlist?: SimulatorPlaylist;
   /** ISO instant to start the preview from. Omit for "now". */
   startAt?: string;
+  /** Where this screen sits in walls of screens side by side. */
+  slots?: WallSlot[];
+  /** Preview URLs of every slice of multi-screen designs, by design id. */
+  designParts?: Record<string, string[]>;
+  /** An emergency message covering everything (the screen's own slice of it). */
+  takeover?: { url: string; label: string; offsetPx: number; canvasWidthPx: number } | null;
   /** Show the caption under the screen. */
   caption?: boolean;
   className?: string;
+}
+
+const NO_SLOTS: WallSlot[] = [];
+const NO_PARTS: Record<string, string[]> = {};
+const NO_PLAYLISTS: Record<string, SimulatorPlaylist> = {};
+const NO_RULES: ScheduleRule[] = [];
+
+/** Swaps each multi-screen design slide for this screen's own slice. */
+function forScreen(list: SimulatorPlaylist, slots: WallSlot[], parts: Record<string, string[]>): SimulatorPlaylist {
+  if (slots.length === 0 || !list.slides.some((s) => s.designId)) return list;
+  const slides = slidesForSlot(
+    list.slides,
+    slots,
+    (s) => {
+      const n = s.designId ? (parts[s.designId]?.length ?? 0) : 0;
+      return s.designId && s.designPart != null && n > 1 ? { designId: s.designId, part: s.designPart, parts: n } : null;
+    },
+    (s, designId, part) => {
+      const url = parts[designId]?.[part];
+      return url ? { ...s, url, kind: "image" as const } : null;
+    },
+  );
+  return { ...list, slides };
 }
 
 /**
@@ -47,10 +79,13 @@ export function PanelSimulator({
   widthPx,
   heightPx,
   timeZone,
-  rules = [],
-  playlists = {},
+  rules = NO_RULES,
+  playlists: rawPlaylists = NO_PLAYLISTS,
   playlist,
   startAt,
+  slots = NO_SLOTS,
+  designParts = NO_PARTS,
+  takeover,
   caption = true,
   className = "",
 }: Props) {
@@ -65,6 +100,13 @@ export function PanelSimulator({
     const id = setInterval(tick, 500);
     return () => clearInterval(id);
   }, [startAt]);
+
+  // Each screen of a wall plays its own slice of designs made for the wall.
+  const playlists = useMemo(() => {
+    const out: Record<string, SimulatorPlaylist> = {};
+    for (const [id, list] of Object.entries(rawPlaylists)) out[id] = forScreen(list, slots, designParts);
+    return out;
+  }, [rawPlaylists, slots, designParts]);
 
   const state = useMemo(() => {
     if (!now) return null;
@@ -93,7 +135,7 @@ export function PanelSimulator({
   return (
     <figure className={className}>
       <div
-        className="relative mx-auto overflow-hidden rounded-xl bg-black shadow-[0_20px_40px_-20px_rgba(0,0,0,0.8)] ring-1 ring-white/10"
+        className={`relative mx-auto overflow-hidden rounded-xl bg-black shadow-[0_20px_40px_-20px_rgba(0,0,0,0.8)] ${takeover ? "ring-2 ring-red-500" : "ring-1 ring-white/10"}`}
         style={{ aspectRatio: `${widthPx} / ${heightPx}` }}
       >
         {previous && (
@@ -106,7 +148,19 @@ export function PanelSimulator({
             className={current.transition === "fade" ? "animate-[sim-fade_700ms_ease-out]" : ""}
           />
         )}
-        {state && !current && (
+        {takeover && (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={takeover.url}
+            alt={takeover.label}
+            className="absolute inset-y-0 h-full max-w-none"
+            style={{
+              width: `${(takeover.canvasWidthPx / widthPx) * 100}%`,
+              left: `${(-takeover.offsetPx / widthPx) * 100}%`,
+            }}
+          />
+        )}
+        {state && !current && !takeover && (
           <div className="absolute inset-0 flex items-center justify-center p-4 text-center text-xs text-white/50">
             {state.list ? "This playlist is empty" : "Nothing planned. Set a default playlist so this screen is never blank."}
           </div>
@@ -120,7 +174,9 @@ export function PanelSimulator({
       </div>
       {caption && (
         <figcaption className="mt-2 min-h-10 text-xs text-muted">
-          {state ? (
+          {takeover ? (
+            <span className="font-semibold text-red-300">Emergency message: {takeover.label}</span>
+          ) : state ? (
             <>
               <span className="font-medium text-silver">
                 {state.list ? state.list.name : "Nothing planned"}

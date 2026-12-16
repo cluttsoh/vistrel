@@ -5,6 +5,8 @@ import { ruleFromRow, type ScheduleRule } from "@/lib/schedule/resolve";
 import { SCHEDULE_COLUMNS } from "@/lib/publish/program";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { enqueueProgramRefresh } from "@/lib/publish/enqueue";
+import { loadWalls } from "@/lib/publish/walls-db";
+import { chainedLeadFor, slotsFor, type Wall, type WallSlot } from "@/lib/schedule/walls";
 
 /** Browser previews read media through short-lived signed URLs. */
 const PREVIEW_URL_SECONDS = 3600;
@@ -14,6 +16,9 @@ export interface SimSlide {
   kind: "image" | "video";
   durationSeconds: number;
   transition: "cut" | "fade";
+  /** Set when the graphic is one slice of a design made for screens side by side. */
+  designId?: string;
+  designPart?: number;
 }
 
 export interface SimPlaylist {
@@ -30,6 +35,12 @@ export interface ScreenInfo {
   status: "online" | "offline" | "unknown";
   campus: string | null;
   groupIds: string[];
+  /** Where the screen sits in each wall it belongs to. */
+  slots: WallSlot[];
+  /** For a screen in a chained wall, the first screen, whose plan the whole wall plays. */
+  drivenBy: string | null;
+  /** The screen and groups whose plans reach this screen. */
+  planFrom: { panelId: string; groupIds: string[] };
 }
 
 export const DEFAULT_SIZE = { widthPx: 1080, heightPx: 1920 };
@@ -44,24 +55,33 @@ export async function signPaths(supabase: SupabaseClient, paths: string[]): Prom
   return out;
 }
 
-export async function loadScreens(supabase: SupabaseClient, orgId: string): Promise<ScreenInfo[]> {
-  const [{ data: panels }, { data: members }] = await Promise.all([
+export async function loadScreens(supabase: SupabaseClient, orgId: string, walls?: Wall[]): Promise<ScreenInfo[]> {
+  const [{ data: panels }, allWalls] = await Promise.all([
     supabase
       .from("panels")
       .select("id, friendly_name, serial_number, status, width_px, height_px, campuses(name)")
       .eq("org_id", orgId)
       .order("friendly_name"),
-    supabase.from("panel_group_members").select("group_id, panel_id").eq("org_id", orgId),
+    walls ? Promise.resolve(walls) : loadWalls(supabase, orgId).catch(() => [] as Wall[]),
   ]);
-  return (panels ?? []).map((p) => ({
-    id: p.id,
-    name: p.friendly_name ?? p.serial_number,
-    widthPx: p.width_px ?? DEFAULT_SIZE.widthPx,
-    heightPx: p.height_px ?? DEFAULT_SIZE.heightPx,
-    status: p.status as ScreenInfo["status"],
-    campus: (p.campuses as unknown as { name: string } | null)?.name ?? null,
-    groupIds: (members ?? []).filter((m) => m.panel_id === p.id).map((m) => m.group_id as string),
-  }));
+  const groupsOf = (panelId: string) =>
+    allWalls.filter((w) => w.members.some((m) => m.panelId === panelId)).map((w) => w.id);
+  return (panels ?? []).map((p) => {
+    const drivenBy = chainedLeadFor(p.id, allWalls);
+    const planPanel = drivenBy ?? p.id;
+    return {
+      id: p.id,
+      name: p.friendly_name ?? p.serial_number,
+      widthPx: p.width_px ?? DEFAULT_SIZE.widthPx,
+      heightPx: p.height_px ?? DEFAULT_SIZE.heightPx,
+      status: p.status as ScreenInfo["status"],
+      campus: (p.campuses as unknown as { name: string } | null)?.name ?? null,
+      groupIds: groupsOf(p.id),
+      slots: slotsFor(p.id, allWalls),
+      drivenBy,
+      planFrom: { panelId: planPanel, groupIds: groupsOf(planPanel) },
+    };
+  });
 }
 
 export interface ScheduleRow {
@@ -85,10 +105,15 @@ export async function loadScheduleRows(supabase: SupabaseClient, orgId: string):
   return (data ?? []) as ScheduleRow[];
 }
 
-/** The rules that reach one screen: aimed at it, or at a group it is in. */
+/**
+ * The rules that reach one screen: aimed at it, or at a group it is in. A
+ * screen in a chained wall plays the wall's first screen's plan, as the real
+ * wall does.
+ */
 export function rulesForScreen(rows: ScheduleRow[], screen: ScreenInfo): ScheduleRule[] {
+  const { panelId, groupIds } = screen.planFrom ?? { panelId: screen.id, groupIds: screen.groupIds };
   return rows
-    .filter((r) => r.panel_id === screen.id || (r.panel_group_id && screen.groupIds.includes(r.panel_group_id)))
+    .filter((r) => r.panel_id === panelId || (r.panel_group_id && groupIds.includes(r.panel_group_id)))
     .map(ruleFromRow);
 }
 
@@ -107,16 +132,20 @@ export async function loadPlaylists(
   const listIds = (lists ?? []).map((l) => l.id as string);
   if (listIds.length === 0) return {};
 
-  const { data: items } = await supabase
-    .from("playlist_items")
-    .select("playlist_id, position, duration_seconds, transition, media(storage_path, kind)")
-    .in("playlist_id", listIds)
-    .order("position");
-  const rows = (items ?? []) as unknown as {
+  // media.design_id / design_part arrive with the graphics editor migration.
+  const query = (cols: string) =>
+    supabase
+      .from("playlist_items")
+      .select(`playlist_id, position, duration_seconds, transition, media(${cols})`)
+      .in("playlist_id", listIds)
+      .order("position");
+  let res = await query("storage_path, kind, design_id, design_part");
+  if (res.error) res = await query("storage_path, kind");
+  const rows = (res.data ?? []) as unknown as {
     playlist_id: string;
     duration_seconds: number;
     transition: "cut" | "fade";
-    media: { storage_path: string; kind: "image" | "video" } | null;
+    media: { storage_path: string; kind: "image" | "video"; design_id?: string | null; design_part?: number | null } | null;
   }[];
   const urls = await signPaths(supabase, rows.map((r) => r.media?.storage_path ?? ""));
 
@@ -130,7 +159,32 @@ export async function loadPlaylists(
       kind: r.media.kind,
       durationSeconds: r.duration_seconds,
       transition: r.transition,
+      ...(r.media.design_id != null && r.media.design_part != null
+        ? { designId: r.media.design_id, designPart: r.media.design_part }
+        : {}),
     });
+  }
+  return out;
+}
+
+/**
+ * Preview URLs for every slice of the multi-screen designs these playlists
+ * use, left to right, so each screen of a wall can show its own slice.
+ */
+export async function loadDesignParts(
+  supabase: SupabaseClient,
+  playlists: Record<string, SimPlaylist>,
+): Promise<Record<string, string[]>> {
+  const ids = [...new Set(Object.values(playlists).flatMap((p) => p.slides.map((s) => s.designId)).filter(Boolean) as string[])];
+  if (ids.length === 0) return {};
+  const { data, error } = await supabase.from("media").select("design_id, design_part, storage_path").in("design_id", ids);
+  if (error || !data) return {};
+  const urls = await signPaths(supabase, data.map((m) => m.storage_path as string));
+  const out: Record<string, string[]> = {};
+  for (const m of data) {
+    const url = urls.get(m.storage_path as string);
+    if (!url || m.design_part == null) continue;
+    (out[m.design_id as string] ??= [])[m.design_part as number] = url;
   }
   return out;
 }

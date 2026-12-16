@@ -91,12 +91,32 @@ export function widgetForSlide(slide: ProgramSlide, name: string): VnnoxMediaWid
   };
 }
 
-/** One full-screen page per slide: widgets on one page are layers, not a sequence. */
-function pagesFor(name: string, slides: ProgramSlide[], schedules?: VnnoxSchedule[]): VnnoxPage[] {
+/** Percent of the canvas, trimmed so VNNOX gets short strings like "33.3333%". */
+function pct(part: number, whole: number): string {
+  return `${Number(((part / whole) * 100).toFixed(4))}%`;
+}
+
+/**
+ * The widgets of one page. Normally one full-screen picture; for a chained
+ * wall, one picture per screen side by side (same duration, so they change
+ * together).
+ */
+export function widgetsForSlide(slide: ProgramSlide, name: string, canvasWidthPx: number): VnnoxMediaWidget[] {
+  if (!slide.tiles || slide.tiles.length === 0) return [widgetForSlide(slide, name)];
+  const duration = Math.round(slide.durationSeconds * 1000);
+  return slide.tiles.map((tile, i) => ({
+    ...widgetForSlide({ ...slide, media: tile.media, tiles: undefined }, `${name} · ${i + 1}`.slice(0, 100)),
+    duration,
+    layout: { x: pct(tile.xPx, canvasWidthPx), y: "0%", width: pct(tile.widthPx, canvasWidthPx), height: "100%" },
+  }));
+}
+
+/** One page per slide: widgets on one page are layers, not a sequence. */
+function pagesFor(name: string, slides: ProgramSlide[], canvasWidthPx: number, schedules?: VnnoxSchedule[]): VnnoxPage[] {
   return slides.map((slide, i) => ({
     name: `${name} ${i + 1}`.slice(0, 100),
     ...(schedules ? { schedules } : {}),
-    widgets: [widgetForSlide(slide, `${name} ${i + 1}`.slice(0, 100))],
+    widgets: widgetsForSlide(slide, `${name} ${i + 1}`.slice(0, 100), canvasWidthPx),
   }));
 }
 
@@ -208,16 +228,16 @@ export function normalProgramBody(input: PublishProgramInput, noticeUrl?: string
   const pages: VnnoxPage[] = [];
   if (input.slides.length > 0) {
     if (allScheduledWindows.length === 0) {
-      pages.push(...pagesFor(input.name, input.slides));
+      pages.push(...pagesFor(input.name, input.slides, input.widthPx));
     } else {
       if (!input.plannedThrough) {
         throw new PlayerPlatformError("plannedThrough is required when scheduled programs are sent.", { retryable: false });
       }
-      pages.push(...pagesFor(input.name, input.slides, baseSchedules(allScheduledWindows, input.plannedThrough)));
+      pages.push(...pagesFor(input.name, input.slides, input.widthPx, baseSchedules(allScheduledWindows, input.plannedThrough)));
     }
   }
   for (const program of scheduled) {
-    pages.push(...pagesFor(program.name, program.slides, program.windows.map(scheduleForWindow)));
+    pages.push(...pagesFor(program.name, program.slides, input.widthPx, program.windows.map(scheduleForWindow)));
   }
   if (pages.length === 0) {
     throw new PlayerPlatformError("Nothing to publish: the program has no slides.", { retryable: false });

@@ -7,6 +7,8 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { PlayerPlatform } from "../vnnox/adapter";
 import { buildProgramForPanel, type ProgramDraft } from "./program";
+import { loadWalls } from "./walls-db";
+import { chainedLeadFor } from "../schedule/walls";
 import {
   PlayerPlatformError,
   type EmergencyInput,
@@ -40,12 +42,14 @@ export interface WorkerOptions {
   maxJobs?: number;
   /** Builds a screen's program from the database. Swappable in tests. */
   buildProgram?: (db: SupabaseClient, panelId: string) => Promise<ProgramDraft>;
+  /** Loads the organization's walls. Swappable in tests. */
+  walls?: typeof loadWalls;
 }
 
 export async function processPublishQueue(
   db: SupabaseClient,
   platform: PlayerPlatform,
-  { maxJobs = 20, buildProgram = buildProgramForPanel }: WorkerOptions = {},
+  { maxJobs = 20, buildProgram = buildProgramForPanel, walls = loadWalls }: WorkerOptions = {},
 ): Promise<WorkerResult> {
   const result: WorkerResult = { claimed: 0, succeeded: 0, failed: 0, retried: 0 };
 
@@ -53,9 +57,11 @@ export async function processPublishQueue(
   if (error) throw new Error(`claim_publish_jobs failed: ${error.message}`);
   result.claimed = jobs?.length ?? 0;
 
+  // Screens whose program went out in this run (a chained wall's screens share one).
+  const sent = new Set<string>();
   for (const job of (jobs ?? []) as PublishJob[]) {
     try {
-      await runJob(db, platform, job, buildProgram);
+      await runJob(db, platform, job, { buildProgram, walls }, sent);
       await db
         .from("publish_jobs")
         .update({ status: "succeeded", last_error: null })
@@ -106,39 +112,94 @@ async function playerIdFor(db: SupabaseClient, platform: PlayerPlatform, panelId
   return data.player_id as string;
 }
 
+/** How long a signed emergency picture stays valid: past VNNOX's 24-hour cap. */
+const EMERGENCY_URL_SECONDS = 2 * 24 * 3600;
+
+export interface EmergencyImage {
+  path: string;
+  md5: string;
+  bytes: number;
+  width: number;
+  height: number;
+}
+
 async function runJob(
   db: SupabaseClient,
   platform: PlayerPlatform,
   job: PublishJob,
-  buildProgram: NonNullable<WorkerOptions["buildProgram"]>,
+  { buildProgram, walls }: Required<Pick<WorkerOptions, "buildProgram" | "walls">>,
+  sent: Set<string>,
 ) {
-  const playerId = await playerIdFor(db, platform, job.panel_id);
   const p = job.payload;
 
   switch (job.kind) {
     case "program": {
       // Jobs normally carry no program: it is built at send time, so a burst of
       // edits sends the latest state and signed media URLs start fresh.
-      const draft = Array.isArray(p.slides)
-        ? (p as unknown as Omit<PublishProgramInput, "playerIds">)
-        : await buildProgram(db, job.panel_id as string);
+      if (Array.isArray(p.slides)) {
+        const playerId = await playerIdFor(db, platform, job.panel_id);
+        await platform.publishProgram({ ...(p as unknown as Omit<PublishProgramInput, "playerIds">), playerIds: [playerId] });
+        return;
+      }
+      // A screen in a chained wall plays what the wall's first screen is sent.
+      let target = job.panel_id as string;
+      const lead = chainedLeadFor(target, await walls(db, job.org_id));
+      if (lead) target = lead;
+      if (sent.has(target)) {
+        await db.from("publish_jobs").update({ payload: { ...p, sent_with: target } }).eq("id", job.id);
+        return;
+      }
+      const playerId = await playerIdFor(db, platform, target);
+      const draft = await buildProgram(db, target);
       await platform.publishProgram({ ...draft, playerIds: [playerId] });
+      sent.add(target);
       // Keep a copy of what was sent (service-only column) for support and the simulator.
-      await db.from("publish_jobs").update({ payload: { ...p, sent: draft } }).eq("id", job.id);
+      await db
+        .from("publish_jobs")
+        .update({ payload: { ...p, ...(lead ? { sent_with: lead } : {}), sent: draft } })
+        .eq("id", job.id);
       return;
     }
-    case "emergency":
+    case "emergency": {
+      const playerId = await playerIdFor(db, platform, job.panel_id);
       if (p.cancel) return platform.cancelEmergency([playerId]);
+      if (p.image) {
+        // Ended before this job ran: nothing to show.
+        if (typeof p.alert_id === "string") {
+          const { data: alert } = await db.from("emergency_alerts").select("ended_at").eq("id", p.alert_id).maybeSingle();
+          if (!alert || alert.ended_at) return;
+        }
+        const img = p.image as EmergencyImage;
+        const { data: signed, error } = await db.storage.from("media").createSignedUrl(img.path, EMERGENCY_URL_SECONDS);
+        if (error || !signed?.signedUrl) throw new Error(error?.message ?? "Couldn't sign the emergency picture");
+        const seconds = Number(p.duration_seconds) > 0 ? Number(p.duration_seconds) : undefined;
+        return platform.startEmergency({
+          playerIds: [playerId],
+          durationSeconds: seconds,
+          slides: [
+            {
+              durationSeconds: seconds ?? 86_400,
+              transition: "cut",
+              media: { url: signed.signedUrl, md5: img.md5, sizeBytes: img.bytes, kind: "image", widthPx: img.width, heightPx: img.height },
+            },
+          ],
+        });
+      }
       return platform.startEmergency({
         ...(p as unknown as Omit<EmergencyInput, "playerIds">),
         playerIds: [playerId],
       });
-    case "control":
+    }
+    case "control": {
+      const playerId = await playerIdFor(db, platform, job.panel_id);
       if (p.action === "brightness") return platform.setBrightness([playerId], Number(p.percent));
       if (p.action === "power") return platform.setScreenPower([playerId], Boolean(p.on));
       if (p.action === "restart") return platform.restart([playerId]);
       throw new PlayerPlatformError(`Unknown control action ${String(p.action)}`, { retryable: false });
-    case "screenshot":
+    }
+    case "screenshot": {
+      const playerId = await playerIdFor(db, platform, job.panel_id);
       return platform.requestScreenshot(playerId, String(p.noticeUrl));
+    }
   }
 }

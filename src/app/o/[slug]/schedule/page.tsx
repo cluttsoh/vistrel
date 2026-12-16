@@ -2,7 +2,7 @@ import Link from "next/link";
 import { ConfirmButton } from "@/components/confirm-button";
 import { PanelSimulator } from "@/components/panel-simulator";
 import { Button, ButtonLink, Card, Notice, PageHeader } from "@/components/ui";
-import { loadPlaylists, loadScheduleRows, loadScreens, rulesForScreen } from "@/lib/content/data";
+import { loadDesignParts, loadPlaylists, loadScheduleRows, loadScreens, rulesForScreen } from "@/lib/content/data";
 import {
   addDays,
   dayOfWeek,
@@ -100,10 +100,12 @@ export default async function SchedulePage(props: PageProps<"/o/[slug]/schedule"
         takeover: false,
       };
 
+  // Screens in a chained wall play the wall's plan, so plan for the wall instead.
   const targets = [
-    ...screens.map((s) => ({ value: `panel:${s.id}`, label: s.name })),
-    ...(groups ?? []).map((g) => ({ value: `group:${g.id}`, label: `${g.name} (group)` })),
+    ...screens.filter((s) => !s.drivenBy).map((s) => ({ value: `panel:${s.id}`, label: s.name })),
+    ...(groups ?? []).map((g) => ({ value: `group:${g.id}`, label: `${g.name} (screens side by side)` })),
   ];
+  const designParts = await loadDesignParts(supabase, playlists);
 
   return (
     <>
@@ -296,7 +298,7 @@ export default async function SchedulePage(props: PageProps<"/o/[slug]/schedule"
                   draft={draft}
                   playlists={playlistList.map((p) => ({ id: p.id, name: p.name }))}
                   targets={targets}
-                  defaultTargets={[`panel:${screen.id}`]}
+                  defaultTargets={[screen.drivenBy && screen.groupIds[0] ? `group:${screen.groupIds[0]}` : `panel:${screen.id}`]}
                   returnScreen={screen.id}
                   returnDay={day}
                 />
@@ -313,6 +315,8 @@ export default async function SchedulePage(props: PageProps<"/o/[slug]/schedule"
             timeZone={org.time_zone}
             rules={rules}
             playlists={playlists}
+            slots={screen.slots}
+            designParts={designParts}
             className="max-w-[240px]"
           />
           <ButtonLink href={`/o/${slug}/panels/${screen.id}`} variant="secondary" className="w-full">

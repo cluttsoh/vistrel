@@ -454,6 +454,22 @@ function drawArt(ctx: Ctx, l: ArtLayer) {
       }
       break;
     }
+    case "hazard": {
+      // Diagonal warning stripes across the band.
+      const band = Math.min(l.h, l.w);
+      const step = Math.max(8, band * 1.1);
+      ctx.fillStyle = c(0);
+      for (let x = l.x - l.h; x < l.x + l.w + l.h; x += step) {
+        ctx.beginPath();
+        ctx.moveTo(x, l.y + l.h);
+        ctx.lineTo(x + step / 2, l.y + l.h);
+        ctx.lineTo(x + step / 2 + l.h, l.y);
+        ctx.lineTo(x + l.h, l.y);
+        ctx.closePath();
+        ctx.fill();
+      }
+      break;
+    }
     case "dots": {
       const step = Math.min(l.w, l.h) / 14;
       for (let y = l.y + step / 2; y < l.y + l.h; y += step) {

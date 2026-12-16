@@ -138,7 +138,31 @@ panel is bound in `panel_vnnox`: in live mode, jobs for unbound screens fail on 
   screens that show them. Deleting a design keeps its images in the library.
 - Fonts are self-hosted from `@fontsource` packages; QR codes use `qrcode-generator`.
 
+## Screens side by side (groups)
+
+- `panel_groups` + `panel_group_members` (ordered left to right; a screen hangs in one group).
+  Owners and admins manage them on the Screens page, with a live side-by-side preview.
+- `wiring = 'separate'`: every screen has its own player and program. Where a playlist holds a
+  design made for a group of the same size, each screen plays its own slice
+  (`src/lib/schedule/walls.ts`, shared by the simulator and the worker). Adding several slices of
+  one design in a row counts once, so the screens stay in step.
+- `wiring = 'chained'`: the screens are daisy-chained over HDMI and the first screen's player
+  drives the row as one wide canvas (set once in ViPlex Express). Only that player gets programs:
+  each page carries one picture per screen side by side (`ProgramSlide.tiles`). Program jobs for
+  the other screens are redirected to it, and plans are made for the group.
+
+## Emergency messages
+
+- `/o/<slug>/emergency`: four presets (severe weather, lockdown, lost child, evacuate) or your own
+  words, every or chosen screens, 15 minutes to "until I end it" (players stop after 24 hours, the
+  VNNOX cap). Editors and up can start and end one; a red bar shows on every page while it's on.
+- The browser draws the alert at each screen size (`src/lib/emergency/presets.ts`, same renderer as
+  designs; a chained wall gets one wide picture), uploads it under `<org_id>/emergency/`, then
+  `start_emergency()` records it (one open alert per org; a new one replaces it) and the app queues
+  priority-100 `emergency` jobs. `end_emergency()` queues cancels, and screens fall back to their plan.
+- Live mode needs NovaStar enterprise auth (the emergency endpoint returns 403 until then).
+
 ## Next build steps
 
-Team invitations from Settings; emergency messages; countdown/clock widgets and seasonal packs for the editor; panel groups and mosaic; then the VNNOX
-bench test to map each endpoint.
+Team invitations from Settings; countdown/clock widgets and seasonal packs for the editor; text
+alerts to staff when an emergency starts; then the VNNOX bench test to map each endpoint.
