@@ -3,6 +3,7 @@ import type {
   EmergencyInput,
   PlayerId,
   PlayerStatus,
+  PlayerSummary,
   PublishProgramInput,
   RegisteredPlayer,
 } from "./types";
@@ -86,6 +87,17 @@ export class MockPlayerPlatform implements PlayerPlatform {
         firmwareVersion: p ? "mock-3.7.0" : undefined,
       };
     });
+  }
+
+  async listPlayers({ start = 0, count = 100 } = {}): Promise<{ total: number; players: PlayerSummary[] }> {
+    const all = [...this.players.values()].map((p) => ({
+      playerId: p.playerId,
+      serialNumber: p.serialNumber,
+      name: p.serialNumber,
+      online: p.online,
+      firmwareVersion: "mock-3.7.0",
+    }));
+    return { total: all.length, players: all.slice(start, start + count) };
   }
 
   private each(playerIds: PlayerId[], fn: (p: MockPlayer) => void) {

@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { createPlayerPlatform, MockPlayerPlatform, NotImplementedYetError, VnnoxPlayerPlatform } from "../index";
+import { createPlayerPlatform, MockPlayerPlatform, VnnoxPermissionError, VnnoxPlayerPlatform } from "../index";
 import { RateLimitBudgetExceeded, RateLimiter } from "../rate-limit";
 import { buildAuthHeaders, checksum } from "../signing";
 
@@ -68,9 +68,9 @@ describe("mock platform", () => {
     const mock = new MockPlayerPlatform();
     const [p] = await mock.registerPlayers([" tu15p-3f8a2c "]);
     expect(p).toEqual({ serialNumber: "TU15P-3F8A2C", playerId: "mock-TU15P-3F8A2C" });
-    await mock.setBrightness([p.playerId], 40);
-    expect(mock.players.get(p.playerId)?.brightness).toBe(40);
-    const [status] = await mock.getPlayerStatus([p.playerId]);
+    await mock.setBrightness([p.playerId!], 40);
+    expect(mock.players.get(p.playerId!)?.brightness).toBe(40);
+    const [status] = await mock.getPlayerStatus([p.playerId!]);
     expect(status.online).toBe(true);
   });
 
@@ -103,8 +103,23 @@ describe("live platform transport", () => {
     expect(calls).toHaveLength(1);
   });
 
-  it("says plainly which calls are not mapped yet", async () => {
-    const platform = new VnnoxPlayerPlatform({ appKey: "k", appSecret: "s" });
-    await expect(platform.registerPlayers()).rejects.toBeInstanceOf(NotImplementedYetError);
+  it("turns 403 INSUFFICIENT_PERMISSIONS into a non-retryable permission error", async () => {
+    const calls: { vendorCode?: string }[] = [];
+    const platform = new VnnoxPlayerPlatform({
+      appKey: "k",
+      appSecret: "s",
+      onCall: (c) => {
+        calls.push(c);
+      },
+      fetchImpl: (async () =>
+        new Response(
+          JSON.stringify({ error: { code: "INSUFFICIENT_PERMISSIONS", message: "No permission to call advanced API" } }),
+          { status: 403 },
+        )) as unknown as typeof fetch,
+    });
+    const err = await platform.setBrightness(["p1"], 50).catch((e) => e);
+    expect(err).toBeInstanceOf(VnnoxPermissionError);
+    expect(err.options.retryable).toBe(false);
+    expect(calls[0].vendorCode).toBe("INSUFFICIENT_PERMISSIONS");
   });
 });

@@ -80,11 +80,33 @@ TEST_DATABASE_URL=postgres://... npm run db:test   # migrations + RLS tests on a
 
 ## VNNOX status
 
-The live adapter (`VNNOX_MODE=live`) already signs requests (AppKey, Nonce, CurTime,
-SHA-256 CheckSum), rate-limits to stay under 15/s and 1,500/h, times out, maps errors and
-logs every call. Endpoint request bodies are deliberately **not** guessed: each method names
-its endpoint and throws `NotImplementedYetError` until we have API credentials and a test
-T/TU player on the bench (build step 1 in the spec). Until then `VNNOX_MODE=mock` runs everything in memory.
+The live adapter (`VNNOX_MODE=live`) signs requests (AppKey, Nonce, CurTime, SHA-256
+CheckSum), rate-limits to stay under 15/s and 1,500/h, times out, maps errors and logs every
+call. Every method is mapped to the official OpenAPI pages at developer-en.vnnox.com
+(checked 2026-12-16). Bodies live in `src/lib/vnnox/mapping.ts`.
+
+| Method | Endpoint | Access |
+| --- | --- | --- |
+| listPlayers | `GET /v2/player/list` | basic |
+| getPlayerStatus | `POST /v2/player/current/online-status` | basic |
+| registerPlayers | `POST /v2/player/iot-add` (primary account; ID arrives when the player first connects) | advanced |
+| publishProgram | `POST /v2/player/program/normal` (one full-screen page per slide; page schedules) | advanced |
+| startEmergency / cancelEmergency | `POST /v2/player/emergency-program/page` / `.../cancel` | advanced |
+| setBrightness | `POST /v2/player/real-time-control/brightness` | advanced |
+| setScreenPower | `POST /v2/player/real-time-control/screen-status` (black screen; the power endpoint needs a relay) | advanced |
+| restart | `POST /v2/player/real-time-control/reboot` | advanced |
+| requestScreenshot | `POST /v2/player/real-time-control/screen-capture` (result POSTed to noticeUrl) | advanced |
+
+"Advanced" calls answer 403 `INSUFFICIENT_PERMISSIONS` until the VNNOX account passes
+enterprise authentication (business license upload); the adapter raises
+`VnnoxPermissionError` (not retried). VNNOX has no playlist priorities, so the base playlist's
+pages get schedules for every gap the scheduled programs leave, then all day after the
+planned horizon. Fades are sent as cuts: the fade effect's name is not in the public docs.
+
+Check credentials without changing anything: `VNNOX_APP_KEY=... VNNOX_APP_SECRET=... npm run vnnox:check`.
+
+Keep `VNNOX_MODE=mock` until the account has enterprise authentication and at least one
+panel is bound in `panel_vnnox`: in live mode, jobs for unbound screens fail on purpose.
 
 ## How content reaches a screen
 

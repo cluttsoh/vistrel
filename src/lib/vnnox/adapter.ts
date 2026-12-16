@@ -2,6 +2,7 @@ import type {
   EmergencyInput,
   PlayerId,
   PlayerStatus,
+  PlayerSummary,
   PublishProgramInput,
   RegisteredPlayer,
 } from "./types";
@@ -36,6 +37,9 @@ export interface PlayerPlatform {
   requestScreenshot(playerId: PlayerId, noticeUrl: string): Promise<void>;
 
   getPlayerStatus(playerIds: PlayerId[]): Promise<PlayerStatus[]>;
+
+  /** Players on our account, for binding serial numbers to player IDs. */
+  listPlayers(options?: { start?: number; count?: number }): Promise<{ total: number; players: PlayerSummary[] }>;
 }
 
 export const MAX_PLAYERS_PER_CALL = 100;
