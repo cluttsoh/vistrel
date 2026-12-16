@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { Card, PageHeader } from "@/components/ui";
 import { loadOrg } from "@/lib/tenant";
 
@@ -22,6 +23,7 @@ export default async function SettingsPage(props: PageProps<"/o/[slug]/settings"
             <div className="flex justify-between"><dt className="text-muted">Time zone</dt><dd>{org.time_zone}</dd></div>
             <div className="flex justify-between"><dt className="text-muted">Your role</dt><dd className="capitalize">{role ?? "Vistrel staff"}</dd></div>
           </dl>
+          <Link href={`/o/${slug}/brand`} className="mt-4 inline-block text-sm font-medium text-cloud hover:underline">Brand kit: logo, colours and fonts</Link>
         </Card>
         <Card>
           <h2 className="mb-3 text-lg font-semibold">People</h2>

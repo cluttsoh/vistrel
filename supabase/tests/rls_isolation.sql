@@ -189,12 +189,49 @@ select _t.expect_error($q$select public.admin_create_organization('X', 'x', 'x@x
 select _t.expect_error($q$select public.start_support_session('b0000000-0000-0000-0000-000000000000')$q$, '42501');
 reset role;
 
+-- Brand kits and designs: Alice can make her own, not Beta's.
+set local role authenticated;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000a', true);
+insert into public.brand_kits (org_id, color_primary) values ('a0000000-0000-0000-0000-000000000000', '#112233');
+select _t.expect_error($q$
+  insert into public.brand_kits (org_id) values ('b0000000-0000-0000-0000-000000000000')$q$, '42501');
+select _t.expect_error($q$
+  update public.brand_kits set logo_path = 'b0000000-0000-0000-0000-000000000000/logo.png'
+  where org_id = 'a0000000-0000-0000-0000-000000000000'$q$, '23514');
+insert into public.designs (id, org_id, name, width_px, height_px, doc, created_by) values
+  ('a4000000-0000-0000-0000-000000000000', 'a0000000-0000-0000-0000-000000000000', 'Welcome', 640, 1920, '{}',
+   '00000000-0000-0000-0000-00000000000a');
+select _t.expect_error($q$
+  insert into public.designs (org_id, width_px, height_px, doc, created_by)
+  values ('b0000000-0000-0000-0000-000000000000', 640, 1920, '{}', '00000000-0000-0000-0000-00000000000a')$q$, '42501');
+update public.media set design_id = 'a4000000-0000-0000-0000-000000000000', design_part = 0
+  where id = 'a2000000-0000-0000-0000-000000000000';
+reset role;
+
+-- Cara (Alpha contributor) can read the brand kit but not change it, and
+-- cannot edit Alice's design.
+set local role authenticated;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', true);
+select _t.expect_count('select 1 from public.brand_kits', 1);
+update public.brand_kits set color_primary = '#000000';
+select _t.expect_count($q$select 1 from public.brand_kits where color_primary = '#112233'$q$, 1);
+update public.designs set name = 'mine now';
+select _t.expect_count($q$select 1 from public.designs where name = 'Welcome'$q$, 1);
+reset role;
+
+-- A design can't claim another tenant's image (composite foreign key).
+select _t.expect_error($q$
+  update public.media set design_id = 'a4000000-0000-0000-0000-000000000000'
+  where id = 'b2000000-0000-0000-0000-000000000000'$q$, '23503');
+
 -- Bob's view from Beta: none of Alice's changes are visible, and his panel kept its name.
 set local role authenticated;
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', true);
 select _t.expect_count('select 1 from public.panels', 1);
 select _t.expect_count($q$select 1 from public.panels where friendly_name = 'Foyer'$q$, 1);
 select _t.expect_count('select 1 from public.schedules', 0);
+select _t.expect_count('select 1 from public.designs', 0);
+select _t.expect_count('select 1 from public.brand_kits', 0);
 select _t.expect_count($q$select 1 from public.audit_log where org_id <> 'b0000000-0000-0000-0000-000000000000'$q$, 0);
 reset role;
 

@@ -1,0 +1,29 @@
+import type { DesignDoc } from "./types";
+
+const KINDS = new Set(["text", "shape", "glow", "arrow", "image", "qr", "art"]);
+const MAX_BYTES = 1_000_000;
+
+/**
+ * Server-side sanity check of a design the browser sends. The document is only
+ * ever drawn by our own renderer, so this guards size and shape, and makes
+ * sure every picture it names lives in the organization's own folder.
+ */
+export function checkDoc(input: unknown, orgId: string, width: number, height: number): { doc?: DesignDoc; error?: string } {
+  if (!input || typeof input !== "object") return { error: "The design is empty." };
+  const doc = input as DesignDoc;
+  if (doc.version !== 1) return { error: "This design was made with a newer version. Reload the page." };
+  if (doc.width !== width || doc.height !== height) return { error: "The design size doesn't match." };
+  if (!Array.isArray(doc.layers) || doc.layers.length > 300) return { error: "A design holds up to 300 items." };
+  if (JSON.stringify(doc).length > MAX_BYTES) return { error: "This design is too large to save." };
+  for (const l of doc.layers) {
+    if (!l || typeof l !== "object" || !KINDS.has(l.kind) || typeof l.id !== "string") return { error: "The design has an item we don't recognise." };
+    if (![l.x, l.y, l.w, l.h].every((n) => typeof n === "number" && Number.isFinite(n))) return { error: "An item has no position." };
+    if (l.kind === "image" && l.src?.type === "media" && !ownPath(l.src.path, orgId)) return { error: "A picture isn't from your library." };
+  }
+  if (doc.photo && !ownPath(doc.photo.path, orgId)) return { error: "The background picture isn't from your library." };
+  return { doc };
+}
+
+export function ownPath(path: unknown, orgId: string): path is string {
+  return typeof path === "string" && path.startsWith(`${orgId}/`) && !path.includes("..");
+}

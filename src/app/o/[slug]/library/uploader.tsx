@@ -2,8 +2,8 @@
 
 import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
-import SparkMD5 from "spark-md5";
 import { Button, Notice, Select } from "@/components/ui";
+import { md5Of } from "@/lib/content/md5";
 import { createClient } from "@/lib/supabase/client";
 import { registerMedia } from "./actions";
 
@@ -210,14 +210,4 @@ function videoInfo(file: File): Promise<{ w: number | null; h: number | null; ms
     };
     v.src = url;
   });
-}
-
-/** MD5 in 4 MB chunks: NovaStar players check it after downloading. */
-async function md5Of(blob: Blob): Promise<string> {
-  const spark = new SparkMD5.ArrayBuffer();
-  const chunk = 4 * 1024 * 1024;
-  for (let offset = 0; offset < blob.size; offset += chunk) {
-    spark.append(await blob.slice(offset, offset + chunk).arrayBuffer());
-  }
-  return spark.end();
 }
