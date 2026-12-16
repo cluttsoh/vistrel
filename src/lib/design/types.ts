@@ -1,0 +1,185 @@
+/**
+ * A design is a small JSON document drawn onto a canvas at the screen's exact
+ * pixels. Every position and size is in real pixels of that canvas, so what
+ * the editor shows is exactly what the panel plays.
+ */
+
+export const FONTS = {
+  fraunces: { label: "Fraunces (warm serif)", family: "Fraunces Variable", italic: true },
+  playfair: { label: "Playfair Display (classic serif)", family: "Playfair Display Variable", italic: true },
+  montserrat: { label: "Montserrat (clean bold)", family: "Montserrat Variable", italic: false },
+  inter: { label: "Inter (simple)", family: "Inter Variable", italic: false },
+  grotesk: { label: "Space Grotesk (modern)", family: "Space Grotesk Variable", italic: false },
+  archivo: { label: "Archivo (sporty heavy)", family: "Archivo Variable", italic: false },
+  bebas: { label: "Bebas Neue (tall caps)", family: "Bebas Neue", italic: false },
+  caveat: { label: "Caveat (handwritten)", family: "Caveat Variable", italic: false },
+} as const;
+
+export type FontKey = keyof typeof FONTS;
+export const FONT_KEYS = Object.keys(FONTS) as FontKey[];
+
+export function isFontKey(v: unknown): v is FontKey {
+  return typeof v === "string" && v in FONTS;
+}
+
+export interface Stop {
+  at: number; // 0..1
+  color: string; // any CSS color, rgba allowed
+}
+
+export type Paint =
+  | { kind: "solid"; color: string }
+  /** angle in degrees: 180 = top to bottom, 90 = left to right. */
+  | { kind: "linear"; angle: number; stops: Stop[] }
+  /** centre as fractions of the box; radius as a fraction of the box's larger side. */
+  | { kind: "radial"; cx: number; cy: number; r: number; stops: Stop[] };
+
+interface LayerBase {
+  id: string;
+  name?: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  /** degrees, clockwise */
+  rotation?: number;
+  opacity?: number;
+  hidden?: boolean;
+  locked?: boolean;
+}
+
+export interface TextLayer extends LayerBase {
+  kind: "text";
+  text: string;
+  font: FontKey;
+  weight: number;
+  italic?: boolean;
+  /** font size in px */
+  size: number;
+  lineHeight: number; // multiple of size
+  letterSpacing?: number; // em
+  uppercase?: boolean;
+  align: "left" | "center" | "right";
+  color: string;
+  /** soft halo behind the letters */
+  glow?: { color: string; blur: number };
+  /** h is ignored for text: the block grows with its lines */
+}
+
+export interface ShapeLayer extends LayerBase {
+  kind: "shape";
+  shape: "rect" | "ellipse";
+  fill: Paint;
+  radius?: number; // px, rect only
+  stroke?: { color: string; width: number };
+}
+
+/** A soft pool of light: a radial fade to transparent. */
+export interface GlowLayer extends LayerBase {
+  kind: "glow";
+  color: string;
+  strength: number; // 0..1 alpha at the centre
+}
+
+export interface ArrowLayer extends LayerBase {
+  kind: "arrow";
+  /** degrees: 0 = up (ahead), 90 = right, 180 = down, 270 = left */
+  direction: number;
+  color: string;
+  /** a disc or rounded square behind the arrow, or none */
+  badge: "circle" | "square" | "none";
+  badgeColor: string;
+  badgeGlow?: boolean;
+  weight: number; // stroke width as a fraction of the layer size, e.g. 0.12
+}
+
+export type ImageSource = { type: "logo" } | { type: "media"; path: string };
+
+export interface ImageLayer extends LayerBase {
+  kind: "image";
+  src: ImageSource;
+  fit: "contain" | "cover";
+  radius?: number;
+  /** Shown when there is no logo yet: the brand's initials in a ring. */
+  monogramColor?: string;
+}
+
+export interface QrLayer extends LayerBase {
+  kind: "qr";
+  value: string;
+  color: string;
+  background: string;
+}
+
+/** Light rays, mountains, waves and other drawn scenery. */
+export interface ArtLayer extends LayerBase {
+  kind: "art";
+  art: "rays" | "mountains" | "waves" | "candle" | "snow" | "stars" | "hills" | "cross" | "dots";
+  colors: string[];
+}
+
+export type Layer = TextLayer | ShapeLayer | GlowLayer | ArrowLayer | ImageLayer | QrLayer | ArtLayer;
+export type LayerKind = Layer["kind"];
+
+export interface DesignDoc {
+  version: 1;
+  width: number;
+  height: number;
+  background: Paint;
+  /** A picture from the library under everything, darkened so words read. */
+  photo?: { path: string; dim: number };
+  /** Fine film grain: keeps big gradients from banding on LED panels. */
+  grain?: number;
+  layers: Layer[];
+  /** Screens side by side, left to right: each saves as its own image. */
+  screens?: { width: number; label: string }[];
+}
+
+export interface Brand {
+  name: string;
+  tagline: string;
+  primary: string;
+  secondary: string;
+  accent: string;
+  dark: string;
+  light: string;
+  headingFont: FontKey;
+  bodyFont: FontKey;
+  /** storage path of the logo, or null for the initials monogram */
+  logoPath: string | null;
+}
+
+export const DEFAULT_BRAND: Omit<Brand, "name"> = {
+  tagline: "Sundays 9:00 and 10:45",
+  primary: "#254D42",
+  secondary: "#C98A2E",
+  accent: "#F3C677",
+  dark: "#140E0A",
+  light: "#FFF4E4",
+  headingFont: "fraunces",
+  bodyFont: "inter",
+  logoPath: null,
+};
+
+export function initials(name: string): string {
+  const words = name
+    .replace(/[^A-Za-z0-9 ]/g, " ")
+    .split(/\s+/)
+    .filter((w) => w && !["the", "of", "and", "church", "a"].includes(w.toLowerCase()));
+  const picked = (words.length ? words : name.split(/\s+/)).slice(0, 2);
+  return picked.map((w) => w[0]?.toUpperCase() ?? "").join("") || "V";
+}
+
+/** Every library picture a design draws, so the page can sign their URLs. */
+export function docPaths(doc: DesignDoc): string[] {
+  const out: string[] = [];
+  if (doc.photo) out.push(doc.photo.path);
+  for (const l of doc.layers) if (l.kind === "image" && l.src.type === "media") out.push(l.src.path);
+  return out;
+}
+
+let counter = 0;
+export function newId(prefix = "l"): string {
+  counter += 1;
+  return `${prefix}${Date.now().toString(36)}${counter.toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+}

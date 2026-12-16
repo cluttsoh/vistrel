@@ -1,0 +1,1063 @@
+"use client";
+
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type PointerEvent as RPointerEvent, type ReactNode } from "react";
+import { grainTile, loadDesignFonts, loadPictures, useFontsReady, usePictures } from "@/components/design/assets";
+import { Button, Notice } from "@/components/ui";
+import { md5Of } from "@/lib/content/md5";
+import { darken, lighten, mix } from "@/lib/design/color";
+import { layerBox, renderDoc, type Box } from "@/lib/design/render";
+import {
+  docPaths,
+  FONT_KEYS,
+  FONTS,
+  newId,
+  type ArtLayer,
+  type Brand,
+  type DesignDoc,
+  type Layer,
+  type Paint,
+  type TextLayer,
+} from "@/lib/design/types";
+import { createClient } from "@/lib/supabase/client";
+import { saveDesign } from "../actions";
+
+export interface LibraryPicture {
+  path: string;
+  title: string;
+  width: number | null;
+  height: number | null;
+}
+
+interface Props {
+  slug: string;
+  orgId: string;
+  brand: Brand;
+  initialDoc: DesignDoc;
+  initialName: string;
+  designId: string | null;
+  templateId: string | null;
+  canSave: boolean;
+  canOverwrite: boolean;
+  pictures: LibraryPicture[];
+  urls: Record<string, string>;
+}
+
+type Handle = "se" | "e" | "s";
+
+interface Gesture {
+  id: string;
+  mode: "move" | Handle;
+  startX: number;
+  startY: number;
+  orig: Layer;
+  box: Box;
+  before: DesignDoc;
+  moved: boolean;
+}
+
+const HISTORY = 80;
+
+interface History {
+  doc: DesignDoc;
+  past: DesignDoc[];
+  future: DesignDoc[];
+  merge: { key: string; at: number } | null;
+}
+
+type HistoryAction =
+  | { type: "commit"; next: DesignDoc | ((d: DesignDoc) => DesignDoc); mergeKey?: string; now: number }
+  | { type: "live"; next: (d: DesignDoc) => DesignDoc }
+  | { type: "gesture"; before: DesignDoc }
+  | { type: "undo" }
+  | { type: "redo" };
+
+/** Undo history. Typing or sliding the same control within a second is one step. */
+function historyReducer(s: History, a: HistoryAction): History {
+  switch (a.type) {
+    case "commit": {
+      const doc = typeof a.next === "function" ? a.next(s.doc) : a.next;
+      if (doc === s.doc) return s;
+      const merge = !!a.mergeKey && s.merge?.key === a.mergeKey && a.now - s.merge.at < 1200;
+      return {
+        doc,
+        past: merge ? s.past : [...s.past.slice(-HISTORY + 1), s.doc],
+        future: [],
+        merge: a.mergeKey ? { key: a.mergeKey, at: a.now } : null,
+      };
+    }
+    case "live":
+      return { ...s, doc: a.next(s.doc) };
+    case "gesture":
+      return { doc: s.doc, past: [...s.past.slice(-HISTORY + 1), a.before], future: [], merge: null };
+    case "undo":
+      if (!s.past.length) return s;
+      return { doc: s.past[s.past.length - 1], past: s.past.slice(0, -1), future: [s.doc, ...s.future], merge: null };
+    case "redo":
+      if (!s.future.length) return s;
+      return { doc: s.future[0], past: [...s.past, s.doc], future: s.future.slice(1), merge: null };
+  }
+}
+
+let measureCtx: CanvasRenderingContext2D | null = null;
+function measurer(): CanvasRenderingContext2D | null {
+  if (typeof document === "undefined") return null;
+  if (!measureCtx) measureCtx = document.createElement("canvas").getContext("2d");
+  return measureCtx;
+}
+
+function paintCss(p: Paint): string {
+  if (p.kind === "solid") return p.color;
+  const stops = p.stops.map((s) => `${s.color} ${Math.round(s.at * 100)}%`).join(", ");
+  if (p.kind === "linear") return `linear-gradient(${p.angle}deg, ${stops})`;
+  return `radial-gradient(circle at ${Math.round(p.cx * 100)}% ${Math.round(p.cy * 100)}%, ${stops})`;
+}
+
+function backgroundPresets(b: Brand): { name: string; paint: Paint }[] {
+  const lin = (angle: number, ...c: string[]): Paint => ({ kind: "linear", angle, stops: c.map((color, i) => ({ at: i / (c.length - 1), color })) });
+  const rad = (cx: number, cy: number, r: number, ...c: string[]): Paint => ({ kind: "radial", cx, cy, r, stops: c.map((color, i) => ({ at: i / (c.length - 1), color })) });
+  return [
+    { name: "Brand deep", paint: lin(180, darken(b.primary, 0.35), darken(b.primary, 0.6), b.dark) },
+    { name: "Warm glow", paint: rad(0.5, 0, 1.25, mix(b.secondary, "#8A5E34", 0.4), darken(b.secondary, 0.6), darken(b.secondary, 0.88)) },
+    { name: "Brand light", paint: lin(180, lighten(b.primary, 0.85), lighten(b.secondary, 0.75)) },
+    { name: "Sunrise", paint: lin(180, "#FCE6C4", "#F0B676", "#B5643A", "#3E2419") },
+    { name: "Candlelight", paint: rad(0.5, 1, 1.2, "#3B2A1A", "#16213A", "#070B16") },
+    { name: "Dusk", paint: lin(180, "#1A2430", "#3A3A3E", "#C9773F", "#F2B465", "#1B1715") },
+    { name: "Winter sky", paint: lin(180, "#DCEEF7", "#9CC7E0", "#3E6F93", "#183650") },
+    { name: "Evergreen", paint: rad(0.5, 0.3, 1.1, "#1F5A48", "#123629", "#0A1F18") },
+    { name: "Ember", paint: lin(180, "#3A1A10", "#6E2E15", "#2A1008") },
+    { name: "Ocean", paint: lin(180, "#0D3B5E", "#0F5C86", "#062338") },
+    { name: "Midnight", paint: lin(165, "#111827", "#0A0F1A") },
+    { name: "Cream", paint: lin(180, "#FFF8EC", "#F3E3C8") },
+  ];
+}
+
+function arrowLabel(d: number) {
+  return ({ 0: "Ahead", 45: "Ahead right", 90: "Right", 135: "Down right", 180: "Down", 225: "Down left", 270: "Left", 315: "Ahead left" } as Record<number, string>)[d] ?? `${d}°`;
+}
+
+const ARROW_GLYPH: Record<number, string> = { 315: "↖", 0: "↑", 45: "↗", 270: "←", 90: "→", 225: "↙", 180: "↓", 135: "↘" };
+
+export function Editor({ slug, orgId, brand, initialDoc, initialName, designId: initialId, templateId, canSave, canOverwrite, pictures, urls }: Props) {
+  const router = useRouter();
+  const fontsReady = useFontsReady();
+  const images = usePictures(urls);
+
+  const [hist, dispatch] = useReducer(historyReducer, { doc: initialDoc, past: [], future: [], merge: null });
+  const { doc, past, future } = hist;
+  const [selected, setSelected] = useState<string | null>(null);
+  const [name, setName] = useState(initialName);
+  const [designId, setDesignId] = useState(initialId);
+  const [savedDoc, setSavedDoc] = useState<DesignDoc | null>(initialId ? initialDoc : null);
+  const [savedName, setSavedName] = useState(initialName);
+  const [status, setStatus] = useState<{ tone: "info" | "error" | "warn"; text: string; link?: boolean } | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [picker, setPicker] = useState<null | "layer" | "background">(null);
+  const [guides, setGuides] = useState<{ v: boolean; h: boolean }>({ v: false, h: false });
+
+  const W = doc.width;
+  const H = doc.height;
+  const k = Math.min(W / 1080, H / 1920);
+  const dirty = doc !== savedDoc || name !== savedName;
+
+  // ---- history -----------------------------------------------------------
+  const commit = useCallback(
+    (next: DesignDoc | ((d: DesignDoc) => DesignDoc), mergeKey?: string) =>
+      dispatch({ type: "commit", next, mergeKey, now: Date.now() }),
+    [],
+  );
+  const undo = useCallback(() => dispatch({ type: "undo" }), []);
+  const redo = useCallback(() => dispatch({ type: "redo" }), []);
+
+  const updateLayer = useCallback(
+    (id: string, patch: Partial<Layer>, mergeKey?: string) => {
+      commit((d) => ({ ...d, layers: d.layers.map((l) => (l.id === id ? ({ ...l, ...patch } as Layer) : l)) }), mergeKey ? `${id}:${mergeKey}` : undefined);
+    },
+    [commit],
+  );
+
+  const layer = doc.layers.find((l) => l.id === selected) ?? null;
+
+  // ---- stage sizing ------------------------------------------------------
+  const stageWrap = useRef<HTMLDivElement>(null);
+  const [avail, setAvail] = useState({ w: 600, h: 720 });
+  useEffect(() => {
+    const el = stageWrap.current;
+    if (!el) return;
+    const measure = () => setAvail({ w: el.clientWidth, h: Math.max(360, window.innerHeight - 200) });
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    window.addEventListener("resize", measure);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener("resize", measure);
+    };
+  }, []);
+  const scale = Math.min(avail.w / W, avail.h / H);
+  const dispW = Math.round(W * scale);
+  const dispH = Math.round(H * scale);
+
+  // ---- drawing -----------------------------------------------------------
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    const c = canvasRef.current;
+    if (!c || !fontsReady) return;
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    c.width = Math.round(dispW * dpr);
+    c.height = Math.round(dispH * dpr);
+    const ctx = c.getContext("2d");
+    if (!ctx) return;
+    renderDoc(ctx, doc, { images, brand, noise: grainTile() }, { scale: scale * dpr });
+  }, [doc, images, brand, fontsReady, dispW, dispH, scale]);
+
+  const boxOf = useCallback(
+    (l: Layer): Box => {
+      const ctx = measurer();
+      return ctx ? layerBox(ctx, l) : { x: l.x, y: l.y, w: l.w, h: l.h };
+    },
+    // fonts change text metrics
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [fontsReady],
+  );
+
+  // ---- pointer -----------------------------------------------------------
+  const gesture = useRef<Gesture | null>(null);
+  const overlay = useRef<HTMLDivElement>(null);
+
+  const toDoc = (e: RPointerEvent) => {
+    const r = overlay.current!.getBoundingClientRect();
+    return { x: ((e.clientX - r.left) / r.width) * W, y: ((e.clientY - r.top) / r.height) * H };
+  };
+
+  const onPointerDown = (e: RPointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    const pt = toDoc(e);
+    const handle = (e.target as HTMLElement).dataset.handle as Handle | undefined;
+    let target: Layer | null = null;
+    if (handle && layer) {
+      target = layer;
+    } else {
+      for (let i = doc.layers.length - 1; i >= 0; i--) {
+        const l = doc.layers[i];
+        if (l.hidden) continue;
+        const b = boxOf(l);
+        if (pt.x >= b.x && pt.x <= b.x + b.w && pt.y >= b.y && pt.y <= b.y + b.h) {
+          target = l;
+          break;
+        }
+      }
+    }
+    setSelected(target?.id ?? null);
+    if (!target || target.locked) return;
+    overlay.current?.setPointerCapture(e.pointerId);
+    gesture.current = { id: target.id, mode: handle ?? "move", startX: pt.x, startY: pt.y, orig: target, box: boxOf(target), before: doc, moved: false };
+    e.preventDefault();
+  };
+
+  const onPointerMove = (e: RPointerEvent<HTMLDivElement>) => {
+    const g = gesture.current;
+    if (!g) return;
+    const pt = toDoc(e);
+    const dx = pt.x - g.startX;
+    const dy = pt.y - g.startY;
+    if (!g.moved && Math.hypot(dx, dy) < 3 / scale) return;
+    g.moved = true;
+    const o = g.orig;
+    let patch: Partial<Layer>;
+    if (g.mode === "move") {
+      let x = o.x + dx;
+      let y = o.y + dy;
+      const thr = 8 / scale;
+      const cx = x + g.box.w / 2;
+      const cy = y + g.box.h / 2;
+      const v = Math.abs(cx - W / 2) < thr;
+      const h = Math.abs(cy - H / 2) < thr;
+      if (v) x = W / 2 - g.box.w / 2;
+      if (h) y = H / 2 - g.box.h / 2;
+      setGuides({ v, h });
+      patch = { x, y };
+    } else if (g.mode === "se") {
+      const f = Math.max(0.05, (pt.x - g.box.x) / Math.max(1, g.box.w));
+      patch = o.kind === "text" ? { w: o.w * f, size: o.size * f } : { w: o.w * f, h: o.h * f };
+    } else if (g.mode === "e") {
+      patch = { w: Math.max(20, pt.x - o.x) };
+    } else {
+      patch = { h: Math.max(4, pt.y - o.y) };
+    }
+    dispatch({ type: "live", next: (d) => ({ ...d, layers: d.layers.map((l) => (l.id === g.id ? ({ ...l, ...patch } as Layer) : l)) }) });
+  };
+
+  const onPointerUp = () => {
+    const g = gesture.current;
+    gesture.current = null;
+    setGuides({ v: false, h: false });
+    if (g?.moved) dispatch({ type: "gesture", before: g.before });
+  };
+
+  // ---- layer operations --------------------------------------------------
+  const addLayer = useCallback(
+    (l: Layer) => {
+      commit((d) => ({ ...d, layers: [...d.layers, l] }));
+      setSelected(l.id);
+    },
+    [commit],
+  );
+
+  const removeLayer = useCallback(
+    (id: string) => {
+      commit((d) => ({ ...d, layers: d.layers.filter((l) => l.id !== id) }));
+      setSelected(null);
+    },
+    [commit],
+  );
+
+  const duplicateLayer = useCallback(
+    (id: string) => {
+      const src = doc.layers.find((l) => l.id === id);
+      if (!src) return;
+      const copy = { ...src, id: newId(), x: src.x + 30 * k, y: src.y + 30 * k, locked: false } as Layer;
+      commit((d) => {
+        const i = d.layers.findIndex((l) => l.id === id);
+        const layers = [...d.layers];
+        layers.splice(i + 1, 0, copy);
+        return { ...d, layers };
+      });
+      setSelected(copy.id);
+    },
+    [commit, doc.layers, k],
+  );
+
+  const moveLayer = (id: string, delta: number) => {
+    commit((d) => {
+      const i = d.layers.findIndex((l) => l.id === id);
+      const j = Math.min(d.layers.length - 1, Math.max(0, i + delta));
+      if (i < 0 || i === j) return d;
+      const layers = [...d.layers];
+      const [l] = layers.splice(i, 1);
+      layers.splice(j, 0, l);
+      return { ...d, layers };
+    });
+  };
+
+  const centred = (w: number, h: number) => ({ x: W / 2 - w / 2, y: H / 2 - h / 2, w, h });
+
+  const add = {
+    text: () =>
+      addLayer({ id: newId(), kind: "text", name: "Text", text: "New text", font: brand.headingFont, weight: 600, size: 110 * k, lineHeight: 1.05, align: "center", color: brand.light, ...centred(820 * k, 110 * k) }),
+    caption: () =>
+      addLayer({ id: newId(), kind: "text", name: "Small text", text: "Add details", font: brand.bodyFont, weight: 500, size: 44 * k, lineHeight: 1.3, align: "center", color: brand.light, ...centred(760 * k, 44 * k) }),
+    arrow: () =>
+      addLayer({ id: newId(), kind: "arrow", name: "Arrow", direction: 0, color: brand.dark, badge: "circle", badgeColor: brand.accent, badgeGlow: true, weight: 0.075, ...centred(240 * k, 240 * k) }),
+    shape: () =>
+      addLayer({ id: newId(), kind: "shape", name: "Shape", shape: "rect", fill: { kind: "solid", color: brand.secondary }, radius: 30 * k, ...centred(640 * k, 260 * k) }),
+    circle: () =>
+      addLayer({ id: newId(), kind: "shape", name: "Circle", shape: "ellipse", fill: { kind: "solid", color: brand.accent }, ...centred(300 * k, 300 * k) }),
+    glow: () => addLayer({ id: newId(), kind: "glow", name: "Glow", color: brand.secondary, strength: 0.45, ...centred(900 * k, 900 * k) }),
+    logo: () => addLayer({ id: newId(), kind: "image", name: "Logo", src: { type: "logo" }, fit: "contain", monogramColor: brand.light, ...centred(220 * k, 220 * k) }),
+    qr: () => addLayer({ id: newId(), kind: "qr", name: "QR code", value: "https://", color: brand.dark, background: "#FFFFFF", ...centred(380 * k, 380 * k) }),
+    art: (art: ArtLayer["art"]) => {
+      const colors: Record<ArtLayer["art"], string[]> = {
+        mountains: ["#2B2F33", "#1E2226", "#141619"],
+        hills: [darken(brand.primary, 0.35), darken(brand.primary, 0.5), darken(brand.primary, 0.65)],
+        waves: ["rgba(120,210,235,0.35)", "rgba(40,140,190,0.45)", "rgba(15,90,140,0.6)", "rgba(8,50,90,0.85)"],
+        rays: ["rgba(255,255,255,0.08)"],
+        snow: ["#FFFFFF"],
+        stars: ["#FFF3DC"],
+        candle: ["#FFF8EA", "#FFA733"],
+        cross: [brand.light],
+        dots: [lighten(brand.secondary, 0.3)],
+      };
+      const tall = art === "candle" || art === "cross";
+      const box = tall
+        ? centred(art === "candle" ? 460 * k : 160 * k, art === "candle" ? 700 * k : 300 * k)
+        : art === "rays" || art === "snow" || art === "stars"
+          ? { x: 0, y: 0, w: W, h: H }
+          : { x: 0, y: H * 0.6, w: W, h: H * 0.4 };
+      addLayer({ id: newId(), kind: "art", name: art[0].toUpperCase() + art.slice(1), art, colors: colors[art], ...box });
+    },
+    picture: (p: LibraryPicture) => {
+      const ar = p.width && p.height ? p.height / p.width : 0.75;
+      const w = Math.min(W * 0.8, 820 * k);
+      addLayer({ id: newId(), kind: "image", name: p.title, src: { type: "media", path: p.path }, fit: "cover", radius: 24 * k, ...centred(w, w * ar) });
+    },
+  };
+
+  // ---- keyboard ----------------------------------------------------------
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement;
+      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable)) return;
+      const mod = e.metaKey || e.ctrlKey;
+      if (mod && e.key.toLowerCase() === "z") {
+        e.preventDefault();
+        if (e.shiftKey) redo();
+        else undo();
+        return;
+      }
+      if (mod && e.key.toLowerCase() === "y") {
+        e.preventDefault();
+        redo();
+        return;
+      }
+      if (!selected) return;
+      if (mod && e.key.toLowerCase() === "d") {
+        e.preventDefault();
+        duplicateLayer(selected);
+      } else if (e.key === "Delete" || e.key === "Backspace") {
+        e.preventDefault();
+        removeLayer(selected);
+      } else if (e.key === "Escape") {
+        setSelected(null);
+      } else if (e.key.startsWith("Arrow")) {
+        e.preventDefault();
+        const step = (e.shiftKey ? 20 : 2) * k;
+        const l = doc.layers.find((x) => x.id === selected);
+        if (!l || l.locked) return;
+        const d = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[e.key] ?? [0, 0];
+        updateLayer(selected, { x: l.x + d[0], y: l.y + d[1] }, "nudge");
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [selected, doc.layers, k, undo, redo, duplicateLayer, removeLayer, updateLayer]);
+
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [dirty]);
+
+  // ---- saving ------------------------------------------------------------
+  async function save(asCopy: boolean) {
+    setSaving(true);
+    setStatus({ tone: "info", text: "Drawing at full size…" });
+    const uploaded: string[] = [];
+    try {
+      await loadDesignFonts();
+      const needed: Record<string, string> = {};
+      for (const p of [...docPaths(doc), ...(brand.logoPath ? [brand.logoPath] : [])]) if (urls[p]) needed[p] = urls[p];
+      const pics = await loadPictures(needed);
+      const full = document.createElement("canvas");
+      full.width = W;
+      full.height = H;
+      const ctx = full.getContext("2d");
+      if (!ctx) throw new Error("This browser can't draw the design.");
+      renderDoc(ctx, doc, { images: pics, brand, noise: grainTile() }, { scale: 1 });
+
+      const screens = doc.screens && doc.screens.length > 1 ? doc.screens : [{ width: W, label: "Screen" }];
+      const supabase = createClient();
+      const parts = [];
+      let x = 0;
+      for (const [i, s] of screens.entries()) {
+        setStatus({ tone: "info", text: screens.length > 1 ? `Saving screen ${i + 1} of ${screens.length}…` : "Saving to your library…" });
+        const part = document.createElement("canvas");
+        part.width = s.width;
+        part.height = H;
+        part.getContext("2d")!.drawImage(full, x, 0, s.width, H, 0, 0, s.width, H);
+        x += s.width;
+        const blob = await new Promise<Blob>((resolve, reject) =>
+          part.toBlob((b) => (b ? resolve(b) : reject(new Error("The picture couldn't be made."))), "image/jpeg", 0.93),
+        );
+        const md5 = await md5Of(blob);
+        const path = `${orgId}/${crypto.randomUUID()}.jpg`;
+        const { error } = await supabase.storage.from("media").upload(path, blob, { contentType: "image/jpeg", upsert: false, cacheControl: "31536000" });
+        if (error) throw new Error(error.message);
+        uploaded.push(path);
+        parts.push({ part: i, label: s.label, storagePath: path, md5, bytes: blob.size, widthPx: s.width, heightPx: H });
+      }
+
+      const res = await saveDesign({
+        slug,
+        designId: asCopy ? null : designId,
+        name: asCopy && designId ? `Copy of ${name}` : name,
+        templateId,
+        width: W,
+        height: H,
+        doc,
+        parts,
+      });
+      uploaded.length = 0; // the server cleans up on failure
+      if (res.error || !res.id) throw new Error(res.error ?? "The design couldn't be saved.");
+      setSavedDoc(doc);
+      setSavedName(asCopy && designId ? `Copy of ${name}` : name);
+      if (asCopy && designId) setName(`Copy of ${name}`);
+      setStatus({ tone: "info", text: screens.length > 1 ? `Saved ${screens.length} images to your library.` : "Saved to your library.", link: true });
+      if (res.id !== designId) {
+        setDesignId(res.id);
+        router.replace(`/o/${slug}/create/${res.id}`, { scroll: false });
+      }
+    } catch (err) {
+      if (uploaded.length) await createClient().storage.from("media").remove(uploaded);
+      const msg = (err as Error).message || "Something went wrong.";
+      setStatus({ tone: "error", text: /tainted|insecure|security/i.test(msg) ? "A picture couldn't be read. Reload the page and try again." : msg });
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  // ---- selection overlay -------------------------------------------------
+  const selBox = layer ? boxOf(layer) : null;
+  const presets = useMemo(() => backgroundPresets(brand), [brand]);
+  const swatches = useMemo(
+    () => [...new Set([brand.light, brand.dark, brand.primary, brand.secondary, brand.accent, "#FFFFFF", "#000000"].map((c) => c.toUpperCase()))],
+    [brand],
+  );
+
+  return (
+    <div className="relative left-1/2 w-screen max-w-[1600px] -translate-x-1/2 px-4 sm:px-6">
+      {/* Top bar */}
+      <div className="mb-4 flex flex-wrap items-center gap-3">
+        <Link href={`/o/${slug}/create`} className="min-h-11 content-center text-sm text-muted hover:text-snow">← Create</Link>
+        <input
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          aria-label="Design name"
+          maxLength={120}
+          className="min-h-11 min-w-0 flex-1 rounded-lg border border-transparent bg-transparent px-2 text-lg font-semibold hover:border-line focus:border-cloud focus:outline-none sm:max-w-md"
+        />
+        <span className="text-xs text-muted">
+          {W}×{H}
+          {doc.screens && doc.screens.length > 1 ? ` · ${doc.screens.length} screens side by side` : ""}
+        </span>
+        <div className="ml-auto flex items-center gap-2">
+          <Button variant="ghost" onClick={undo} disabled={!past.length} aria-label="Undo" title="Undo (Ctrl+Z)">Undo</Button>
+          <Button variant="ghost" onClick={redo} disabled={!future.length} aria-label="Redo" title="Redo (Ctrl+Shift+Z)">Redo</Button>
+          {canSave && designId && (
+            <Button variant="secondary" onClick={() => save(true)} disabled={saving}>Save a copy</Button>
+          )}
+          {canSave && (canOverwrite || !designId) && (
+            <Button onClick={() => save(false)} disabled={saving || (!dirty && !!designId)}>
+              {saving ? "Saving…" : designId ? (dirty ? "Save changes" : "Saved") : "Save to library"}
+            </Button>
+          )}
+        </div>
+      </div>
+      {status && (
+        <div className="mb-4">
+          <Notice tone={status.tone}>
+            {status.text}{" "}
+            {status.link && (
+              <>
+                <Link href={`/o/${slug}/library`} className="underline">Open the library</Link> or{" "}
+                <Link href={`/o/${slug}/playlists`} className="underline">add it to a playlist</Link>.
+              </>
+            )}
+          </Notice>
+        </div>
+      )}
+
+      <div className="grid gap-4 lg:grid-cols-[200px_minmax(0,1fr)_320px]">
+        {/* Add + layers */}
+        <aside className="order-2 space-y-4 lg:order-1">
+          <Panel title="Add">
+            <div className="grid grid-cols-3 gap-2 lg:grid-cols-2">
+              <Tool onClick={add.text}>Headline</Tool>
+              <Tool onClick={add.caption}>Small text</Tool>
+              <Tool onClick={add.arrow}>Arrow</Tool>
+              <Tool onClick={add.logo}>Logo</Tool>
+              <Tool onClick={() => setPicker("layer")}>Picture</Tool>
+              <Tool onClick={add.qr}>QR code</Tool>
+              <Tool onClick={add.shape}>Box</Tool>
+              <Tool onClick={add.circle}>Circle</Tool>
+              <Tool onClick={add.glow}>Glow</Tool>
+            </div>
+            <label className="mt-3 block text-xs text-muted">
+              Scenery
+              <select
+                className="mt-1 min-h-10 w-full rounded-lg border border-line bg-midnight px-2 text-sm text-snow"
+                value=""
+                onChange={(e) => e.target.value && add.art(e.target.value as ArtLayer["art"])}
+              >
+                <option value="">Add scenery…</option>
+                <option value="mountains">Mountains</option>
+                <option value="hills">Rolling hills</option>
+                <option value="waves">Water</option>
+                <option value="rays">Light rays</option>
+                <option value="stars">Stars</option>
+                <option value="snow">Snow</option>
+                <option value="candle">Candle</option>
+                <option value="cross">Cross</option>
+                <option value="dots">Dot pattern</option>
+              </select>
+            </label>
+          </Panel>
+          <Panel title="Layers">
+            <ol className="max-h-80 space-y-1 overflow-y-auto">
+              {[...doc.layers].reverse().map((l) => (
+                <li key={l.id} className="flex items-center gap-1">
+                  <button
+                    onClick={() => setSelected(l.id)}
+                    className={`min-h-9 min-w-0 flex-1 truncate rounded-md px-2 text-left text-xs ${
+                      l.id === selected ? "bg-cloud/20 text-snow" : "text-silver hover:bg-midnight-3"
+                    } ${l.hidden ? "opacity-50" : ""}`}
+                  >
+                    {layerName(l)}
+                  </button>
+                  <button
+                    onClick={() => updateLayer(l.id, { hidden: !l.hidden })}
+                    className="min-h-9 rounded-md px-2 text-[11px] text-muted hover:text-snow"
+                    aria-label={l.hidden ? `Show ${layerName(l)}` : `Hide ${layerName(l)}`}
+                  >
+                    {l.hidden ? "Show" : "Hide"}
+                  </button>
+                </li>
+              ))}
+            </ol>
+            <button onClick={() => setSelected(null)} className={`mt-2 min-h-9 w-full rounded-md px-2 text-left text-xs ${!selected ? "bg-cloud/20 text-snow" : "text-silver hover:bg-midnight-3"}`}>
+              Background
+            </button>
+          </Panel>
+        </aside>
+
+        {/* Stage */}
+        <div ref={stageWrap} className="order-1 flex min-w-0 justify-center lg:order-2">
+          <div className="relative select-none" style={{ width: dispW, height: dispH }}>
+            <canvas
+              ref={canvasRef}
+              style={{ width: dispW, height: dispH }}
+              className={`block rounded-sm bg-black shadow-2xl shadow-black/60 ring-1 ring-white/10 ${fontsReady ? "" : "animate-pulse"}`}
+              role="img"
+              aria-label={`${name}, ${W} by ${H} pixels`}
+            />
+            {doc.screens && doc.screens.length > 1 && (
+              <div className="pointer-events-none absolute inset-0">
+                {doc.screens.slice(0, -1).map((_, i) => {
+                  const left = doc.screens!.slice(0, i + 1).reduce((s, x) => s + x.width, 0) * scale;
+                  return <div key={i} className="absolute inset-y-0 border-l border-dashed border-white/40" style={{ left }} />;
+                })}
+              </div>
+            )}
+            <div
+              ref={overlay}
+              className="absolute inset-0 cursor-default touch-none"
+              onPointerDown={onPointerDown}
+              onPointerMove={onPointerMove}
+              onPointerUp={onPointerUp}
+              onPointerCancel={onPointerUp}
+              onDoubleClick={() => layer?.kind === "text" && document.getElementById("text-content")?.focus()}
+            >
+              {guides.v && <div className="pointer-events-none absolute inset-y-0 left-1/2 border-l border-magenta" />}
+              {guides.h && <div className="pointer-events-none absolute inset-x-0 top-1/2 border-t border-magenta" />}
+              {selBox && layer && (
+                <div
+                  className={`absolute border-2 ${layer.locked ? "border-dashed border-amber-300" : "border-cyan"}`}
+                  style={{ left: selBox.x * scale - 2, top: selBox.y * scale - 2, width: selBox.w * scale + 4, height: selBox.h * scale + 4 }}
+                >
+                  {!layer.locked && (
+                    <>
+                      <span data-handle="se" className="absolute -bottom-2.5 -right-2.5 h-5 w-5 cursor-nwse-resize rounded-full border-2 border-cyan bg-midnight" />
+                      {(layer.kind === "text" || layer.kind === "shape" || layer.kind === "art") && (
+                        <span data-handle="e" className="absolute -right-2 top-1/2 h-8 w-4 -translate-y-1/2 cursor-ew-resize rounded-full border-2 border-cyan bg-midnight" />
+                      )}
+                      {(layer.kind === "shape" || layer.kind === "art") && (
+                        <span data-handle="s" className="absolute -bottom-2 left-1/2 h-4 w-8 -translate-x-1/2 cursor-ns-resize rounded-full border-2 border-cyan bg-midnight" />
+                      )}
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Inspector */}
+        <aside className="order-3 space-y-4">
+          {layer ? (
+            <LayerInspector
+              key={layer.id}
+              layer={layer}
+              brand={brand}
+              swatches={swatches}
+              update={(patch, key) => updateLayer(layer.id, patch, key)}
+              onDelete={() => removeLayer(layer.id)}
+              onDuplicate={() => duplicateLayer(layer.id)}
+              onForward={() => moveLayer(layer.id, 1)}
+              onBack={() => moveLayer(layer.id, -1)}
+              onPickPicture={() => setPicker("layer")}
+            />
+          ) : (
+            <Panel title="Background">
+              <div className="grid grid-cols-4 gap-2">
+                {presets.map((p) => (
+                  <button
+                    key={p.name}
+                    title={p.name}
+                    aria-label={`${p.name} background`}
+                    onClick={() => commit((d) => ({ ...d, background: p.paint }))}
+                    className="aspect-[3/4] rounded-md ring-1 ring-line hover:ring-cloud"
+                    style={{ background: paintCss(p.paint) }}
+                  />
+                ))}
+              </div>
+              <GradientEditor paint={doc.background} swatches={swatches} onChange={(paint) => commit((d) => ({ ...d, background: paint }), "bg")} />
+              <div className="mt-4 border-t border-line pt-4">
+                <p className="mb-2 text-xs font-medium text-silver">Photo behind everything</p>
+                {doc.photo ? (
+                  <>
+                    <Range label="Darken" min={0} max={0.9} step={0.05} value={doc.photo.dim} onChange={(v) => commit((d) => ({ ...d, photo: d.photo ? { ...d.photo, dim: v } : d.photo }), "dim")} format={(v) => `${Math.round(v * 100)}%`} />
+                    <div className="mt-2 flex gap-3">
+                      <button className="min-h-9 text-xs text-cloud hover:underline" onClick={() => setPicker("background")}>Change photo</button>
+                      <button className="min-h-9 text-xs text-red-300 hover:underline" onClick={() => commit((d) => ({ ...d, photo: undefined }))}>Remove photo</button>
+                    </div>
+                  </>
+                ) : (
+                  <button className="min-h-9 text-xs text-cloud hover:underline" onClick={() => setPicker("background")}>Choose a photo from your library</button>
+                )}
+              </div>
+              <div className="mt-4 border-t border-line pt-4">
+                <Range label="Film grain (smooths gradients on LED)" min={0} max={0.2} step={0.01} value={doc.grain ?? 0} onChange={(v) => commit((d) => ({ ...d, grain: v }), "grain")} format={(v) => `${Math.round(v * 100)}`} />
+              </div>
+              <p className="mt-4 text-xs text-muted">Tip: click anything on the design to change it. Drag to move, use the round handle to resize. Arrow keys nudge, Delete removes.</p>
+            </Panel>
+          )}
+        </aside>
+      </div>
+
+      {picker && (
+        <PicturePicker
+          pictures={pictures}
+          urls={urls}
+          slug={slug}
+          onClose={() => setPicker(null)}
+          onPick={(p) => {
+            if (picker === "background") commit((d) => ({ ...d, photo: { path: p.path, dim: d.photo?.dim ?? 0.45 } }));
+            else if (layer && layer.kind === "image" && layer.src.type === "media") updateLayer(layer.id, { src: { type: "media", path: p.path }, name: p.title });
+            else add.picture(p);
+            setPicker(null);
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+function layerName(l: Layer): string {
+  if (l.kind === "text") return l.text.split("\n")[0].slice(0, 28) || "Text";
+  if (l.kind === "arrow") return `Arrow (${arrowLabel(l.direction).toLowerCase()})`;
+  return l.name ?? l.kind;
+}
+
+// ---------------------------------------------------------------------------
+// Inspector pieces
+// ---------------------------------------------------------------------------
+function Panel({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section className="rounded-2xl border border-line bg-midnight-2 p-4">
+      <h2 className="mb-3 text-sm font-semibold text-silver">{title}</h2>
+      {children}
+    </section>
+  );
+}
+
+function Tool({ onClick, children }: { onClick: () => void; children: ReactNode }) {
+  return (
+    <button onClick={onClick} className="min-h-11 rounded-lg border border-line bg-midnight-3 px-2 text-xs font-medium text-snow hover:border-cloud">
+      {children}
+    </button>
+  );
+}
+
+function Range({ label, min, max, step, value, onChange, format }: { label: string; min: number; max: number; step: number; value: number; onChange: (v: number) => void; format?: (v: number) => string }) {
+  return (
+    <label className="block text-xs text-muted">
+      <span className="flex justify-between">
+        <span>{label}</span>
+        <span className="text-silver">{format ? format(value) : Math.round(value)}</span>
+      </span>
+      <input type="range" min={min} max={max} step={step} value={value} onChange={(e) => onChange(Number(e.target.value))} className="mt-1 w-full accent-cloud" />
+    </label>
+  );
+}
+
+function toHex(c: string): string {
+  if (/^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(c)) return c.length === 4 ? "#" + [...c.slice(1)].map((x) => x + x).join("") : c;
+  const m = c.match(/rgba?\(([^)]+)\)/);
+  if (!m) return "#ffffff";
+  const [r, g, b] = m[1].split(",").map((s) => Number(s.trim()));
+  return "#" + [r, g, b].map((v) => Math.round(v || 0).toString(16).padStart(2, "0")).join("");
+}
+
+function ColorField({ label, value, swatches, onChange }: { label: string; value: string; swatches: string[]; onChange: (c: string) => void }) {
+  return (
+    <div className="text-xs text-muted">
+      <span>{label}</span>
+      <div className="mt-1 flex flex-wrap items-center gap-1.5">
+        {swatches.map((s) => (
+          <button
+            key={s}
+            onClick={() => onChange(s)}
+            aria-label={`Use ${s}`}
+            className={`h-7 w-7 rounded-full ring-1 ${value.toUpperCase() === s ? "ring-2 ring-cyan" : "ring-white/20"}`}
+            style={{ background: s }}
+          />
+        ))}
+        <label className="relative h-7 w-7 cursor-pointer overflow-hidden rounded-full ring-1 ring-white/30" title="Any colour" style={{ background: "conic-gradient(red, yellow, lime, cyan, blue, magenta, red)" }}>
+          <input type="color" value={toHex(value)} onChange={(e) => onChange(e.target.value.toUpperCase())} className="absolute inset-0 cursor-pointer opacity-0" aria-label={`${label}: any colour`} />
+        </label>
+      </div>
+    </div>
+  );
+}
+
+function Seg<T extends string | number>({ options, value, onChange, label }: { options: { value: T; label: string; title?: string }[]; value: T; onChange: (v: T) => void; label: string }) {
+  return (
+    <div className="text-xs text-muted">
+      <span>{label}</span>
+      <div className="mt-1 flex flex-wrap gap-1">
+        {options.map((o) => (
+          <button
+            key={String(o.value)}
+            title={o.title}
+            aria-pressed={o.value === value}
+            onClick={() => onChange(o.value)}
+            className={`min-h-9 min-w-9 rounded-md border px-2 text-xs ${o.value === value ? "border-cloud bg-cloud/20 text-snow" : "border-line text-silver hover:border-cloud"}`}
+          >
+            {o.label}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function GradientEditor({ paint, swatches, onChange }: { paint: Paint; swatches: string[]; onChange: (p: Paint) => void }) {
+  const top = paint.kind === "solid" ? paint.color : paint.stops[0]?.color ?? "#000000";
+  const bottom = paint.kind === "solid" ? paint.color : paint.stops[paint.stops.length - 1]?.color ?? "#000000";
+  const mode = paint.kind === "solid" ? "solid" : "gradient";
+  return (
+    <div className="mt-4 space-y-3 border-t border-line pt-4">
+      <Seg
+        label="Fill"
+        value={mode}
+        options={[{ value: "gradient", label: "Gradient" }, { value: "solid", label: "Solid" }]}
+        onChange={(m) => onChange(m === "solid" ? { kind: "solid", color: top } : { kind: "linear", angle: 180, stops: [{ at: 0, color: top }, { at: 1, color: darken(toHex(top), 0.6) }] })}
+      />
+      {paint.kind === "solid" ? (
+        <ColorField label="Colour" value={paint.color} swatches={swatches} onChange={(c) => onChange({ kind: "solid", color: c })} />
+      ) : (
+        <>
+          <ColorField label="Top" value={top} swatches={swatches} onChange={(c) => onChange({ kind: "linear", angle: paint.kind === "linear" ? paint.angle : 180, stops: [{ at: 0, color: c }, { at: 1, color: bottom }] })} />
+          <ColorField label="Bottom" value={bottom} swatches={swatches} onChange={(c) => onChange({ kind: "linear", angle: paint.kind === "linear" ? paint.angle : 180, stops: [{ at: 0, color: top }, { at: 1, color: c }] })} />
+        </>
+      )}
+    </div>
+  );
+}
+
+interface InspectorProps {
+  layer: Layer;
+  brand: Brand;
+  swatches: string[];
+  update: (patch: Partial<Layer>, mergeKey?: string) => void;
+  onDelete: () => void;
+  onDuplicate: () => void;
+  onForward: () => void;
+  onBack: () => void;
+  onPickPicture: () => void;
+}
+
+function LayerInspector({ layer: l, brand, swatches, update, onDelete, onDuplicate, onForward, onBack, onPickPicture }: InspectorProps) {
+  const title = { text: "Text", shape: "Shape", glow: "Glow", arrow: "Arrow", image: l.kind === "image" && l.src.type === "logo" ? "Logo" : "Picture", qr: "QR code", art: "Scenery" }[l.kind];
+  return (
+    <Panel title={title}>
+      <div className="space-y-4">
+        {l.kind === "text" && <TextControls l={l} swatches={swatches} update={update} />}
+
+        {l.kind === "arrow" && (
+          <>
+            <div className="text-xs text-muted">
+              <span>Direction</span>
+              <div className="mt-1 grid w-36 grid-cols-3 gap-1">
+                {[315, 0, 45, 270, -1, 90, 225, 180, 135].map((d) =>
+                  d < 0 ? (
+                    <span key="c" />
+                  ) : (
+                    <button
+                      key={d}
+                      aria-label={arrowLabel(d)}
+                      aria-pressed={l.direction === d}
+                      onClick={() => update({ direction: d })}
+                      className={`h-11 rounded-md border text-lg ${l.direction === d ? "border-cloud bg-cloud/20 text-snow" : "border-line text-silver hover:border-cloud"}`}
+                    >
+                      {ARROW_GLYPH[d]}
+                    </button>
+                  ),
+                )}
+              </div>
+            </div>
+            <Seg label="Badge" value={l.badge} onChange={(v) => update({ badge: v })} options={[{ value: "circle", label: "Circle" }, { value: "square", label: "Square" }, { value: "none", label: "None" }]} />
+            <ColorField label="Arrow colour" value={l.color} swatches={swatches} onChange={(c) => update({ color: c })} />
+            {l.badge !== "none" && <ColorField label="Badge colour" value={l.badgeColor} swatches={swatches} onChange={(c) => update({ badgeColor: c })} />}
+            {l.badge !== "none" && <Seg label="Glow" value={l.badgeGlow ? "on" : "off"} onChange={(v) => update({ badgeGlow: v === "on" })} options={[{ value: "on", label: "On" }, { value: "off", label: "Off" }]} />}
+            <Range label="Line weight" min={0.03} max={0.16} step={0.005} value={l.weight} onChange={(v) => update({ weight: v }, "weight")} format={(v) => v.toFixed(2)} />
+          </>
+        )}
+
+        {l.kind === "shape" && (
+          <>
+            <Seg label="Shape" value={l.shape} onChange={(v) => update({ shape: v })} options={[{ value: "rect", label: "Box" }, { value: "ellipse", label: "Oval" }]} />
+            <GradientEditor paint={l.fill} swatches={swatches} onChange={(p) => update({ fill: p }, "fill")} />
+            {l.shape === "rect" && <Range label="Corner roundness" min={0} max={Math.min(l.w, l.h) / 2} step={1} value={l.radius ?? 0} onChange={(v) => update({ radius: v }, "radius")} />}
+            <Seg label="Outline" value={l.stroke ? "on" : "off"} onChange={(v) => update({ stroke: v === "on" ? { color: brand.accent, width: Math.max(2, Math.min(l.w, l.h) * 0.01) } : undefined })} options={[{ value: "off", label: "None" }, { value: "on", label: "Outline" }]} />
+            {l.stroke && <ColorField label="Outline colour" value={l.stroke.color} swatches={swatches} onChange={(c) => update({ stroke: { ...l.stroke!, color: c } })} />}
+          </>
+        )}
+
+        {l.kind === "glow" && (
+          <>
+            <ColorField label="Colour" value={l.color} swatches={[...swatches, "#FFD696", "#FFF3D6"]} onChange={(c) => update({ color: c })} />
+            <Range label="Strength" min={0.05} max={1} step={0.05} value={l.strength} onChange={(v) => update({ strength: v }, "strength")} format={(v) => `${Math.round(v * 100)}%`} />
+          </>
+        )}
+
+        {l.kind === "image" && (
+          <>
+            {l.src.type === "logo" ? (
+              <>
+                <p className="text-xs text-muted">{brand.logoPath ? "Your logo from the brand kit." : "No logo yet, so your initials show. Add a logo in the brand kit."}</p>
+                {!brand.logoPath && <ColorField label="Initials colour" value={l.monogramColor ?? "#FFFFFF"} swatches={swatches} onChange={(c) => update({ monogramColor: c })} />}
+              </>
+            ) : (
+              <>
+                <button className="min-h-9 text-xs text-cloud hover:underline" onClick={onPickPicture}>Choose another picture</button>
+                <Seg label="Fit" value={l.fit} onChange={(v) => update({ fit: v })} options={[{ value: "cover", label: "Fill the frame" }, { value: "contain", label: "Show it all" }]} />
+                <Range label="Corner roundness" min={0} max={Math.min(l.w, l.h) / 2} step={1} value={l.radius ?? 0} onChange={(v) => update({ radius: v }, "radius")} />
+              </>
+            )}
+          </>
+        )}
+
+        {l.kind === "qr" && (
+          <>
+            <label className="block text-xs text-muted">
+              Link it opens
+              <input
+                value={l.value}
+                onChange={(e) => update({ value: e.target.value.slice(0, 500) }, "value")}
+                placeholder="https://yourchurch.org/give"
+                className="mt-1 min-h-10 w-full rounded-lg border border-line bg-midnight px-2 text-sm text-snow focus:border-cloud focus:outline-none"
+              />
+            </label>
+            <p className="text-xs text-muted">Test it with your phone camera on the screen before Sunday.</p>
+            <ColorField label="Code colour" value={l.color} swatches={swatches} onChange={(c) => update({ color: c })} />
+            <ColorField label="Card colour" value={l.background} swatches={swatches} onChange={(c) => update({ background: c })} />
+          </>
+        )}
+
+        {l.kind === "art" && (
+          <div className="space-y-3">
+            {l.colors.map((c, i) => (
+              <ColorField
+                key={i}
+                label={l.colors.length > 1 ? `Colour ${i + 1}` : "Colour"}
+                value={c}
+                swatches={swatches}
+                onChange={(v) => update({ colors: l.colors.map((x, j) => (j === i ? v : x)) })}
+              />
+            ))}
+          </div>
+        )}
+
+        <div className="space-y-3 border-t border-line pt-4">
+          <Range label="See-through" min={0.05} max={1} step={0.05} value={l.opacity ?? 1} onChange={(v) => update({ opacity: v }, "opacity")} format={(v) => `${Math.round(v * 100)}%`} />
+          <Range label="Tilt" min={-45} max={45} step={1} value={l.rotation ?? 0} onChange={(v) => update({ rotation: v }, "rotation")} format={(v) => `${v}°`} />
+        </div>
+        <div className="flex flex-wrap gap-2 border-t border-line pt-4">
+          <Button variant="secondary" className="min-h-9 px-3 text-xs" onClick={onForward}>Forward</Button>
+          <Button variant="secondary" className="min-h-9 px-3 text-xs" onClick={onBack}>Back</Button>
+          <Button variant="secondary" className="min-h-9 px-3 text-xs" onClick={onDuplicate}>Duplicate</Button>
+          <Button variant="secondary" className="min-h-9 px-3 text-xs" onClick={() => update({ locked: !l.locked })}>{l.locked ? "Unlock" : "Lock"}</Button>
+          <Button variant="danger" className="min-h-9 px-3 text-xs" onClick={onDelete}>Delete</Button>
+        </div>
+      </div>
+    </Panel>
+  );
+}
+
+function TextControls({ l, swatches, update }: { l: TextLayer; swatches: string[]; update: InspectorProps["update"] }) {
+  const f = FONTS[l.font];
+  return (
+    <>
+      <label className="block text-xs text-muted">
+        Words
+        <textarea
+          id="text-content"
+          value={l.text}
+          onChange={(e) => update({ text: e.target.value }, "text")}
+          rows={3}
+          className="mt-1 w-full rounded-lg border border-line bg-midnight px-2 py-2 text-sm text-snow focus:border-cloud focus:outline-none"
+        />
+      </label>
+      <label className="block text-xs text-muted">
+        Font
+        <select
+          value={l.font}
+          onChange={(e) => update({ font: e.target.value as TextLayer["font"] })}
+          className="mt-1 min-h-10 w-full rounded-lg border border-line bg-midnight px-2 text-sm text-snow"
+        >
+          {FONT_KEYS.map((key) => (
+            <option key={key} value={key}>{FONTS[key].label}</option>
+          ))}
+        </select>
+      </label>
+      <Seg
+        label="Weight"
+        value={l.weight}
+        onChange={(v) => update({ weight: v })}
+        options={[400, 500, 600, 700, 800, 900].map((w) => ({ value: w, label: String(w / 100), title: `Weight ${w}` }))}
+      />
+      <Range label="Size" min={8} max={Math.max(400, l.size * 1.5)} step={1} value={l.size} onChange={(v) => update({ size: v }, "size")} format={(v) => `${Math.round(v)} px`} />
+      <ColorField label="Colour" value={l.color} swatches={swatches} onChange={(c) => update({ color: c })} />
+      <Seg label="Align" value={l.align} onChange={(v) => update({ align: v })} options={[{ value: "left", label: "Left" }, { value: "center", label: "Centre" }, { value: "right", label: "Right" }]} />
+      <div className="flex flex-wrap gap-2">
+        {f.italic && (
+          <Seg label="Italic" value={l.italic ? "on" : "off"} onChange={(v) => update({ italic: v === "on" })} options={[{ value: "off", label: "Off" }, { value: "on", label: "On" }]} />
+        )}
+        <Seg label="Capitals" value={l.uppercase ? "on" : "off"} onChange={(v) => update({ uppercase: v === "on" })} options={[{ value: "off", label: "As typed" }, { value: "on", label: "ALL CAPS" }]} />
+        <Seg label="Glow" value={l.glow ? "on" : "off"} onChange={(v) => update({ glow: v === "on" ? { color: "rgba(255,200,120,0.45)", blur: l.size * 0.5 } : undefined })} options={[{ value: "off", label: "Off" }, { value: "on", label: "On" }]} />
+      </div>
+      <Range label="Letter spacing" min={-0.05} max={0.5} step={0.01} value={l.letterSpacing ?? 0} onChange={(v) => update({ letterSpacing: v }, "ls")} format={(v) => v.toFixed(2)} />
+      <Range label="Line spacing" min={0.7} max={2} step={0.02} value={l.lineHeight} onChange={(v) => update({ lineHeight: v }, "lh")} format={(v) => v.toFixed(2)} />
+    </>
+  );
+}
+
+function PicturePicker({ pictures, urls, slug, onClose, onPick }: { pictures: LibraryPicture[]; urls: Record<string, string>; slug: string; onClose: () => void; onPick: (p: LibraryPicture) => void }) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4" role="dialog" aria-modal="true" aria-label="Choose a picture" onClick={onClose}>
+      <div className="max-h-[85vh] w-full max-w-3xl overflow-y-auto rounded-2xl border border-line bg-midnight-2 p-5" onClick={(e) => e.stopPropagation()}>
+        <div className="mb-4 flex items-center justify-between">
+          <h2 className="text-lg font-semibold">Choose a picture</h2>
+          <Button variant="ghost" onClick={onClose}>Close</Button>
+        </div>
+        {pictures.length === 0 ? (
+          <p className="text-sm text-muted">
+            No pictures yet. <Link href={`/o/${slug}/library`} className="text-cloud underline">Upload photos in the Library</Link>, then come back.
+          </p>
+        ) : (
+          <ul className="grid grid-cols-3 gap-3 sm:grid-cols-4">
+            {pictures.map((p) => (
+              <li key={p.path}>
+                <button onClick={() => onPick(p)} className="block w-full overflow-hidden rounded-lg ring-1 ring-line hover:ring-cloud">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={urls[p.path]} alt="" className="aspect-square w-full object-cover" loading="lazy" />
+                  <span className="block truncate px-2 py-1 text-left text-xs">{p.title}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </div>
+  );
+}

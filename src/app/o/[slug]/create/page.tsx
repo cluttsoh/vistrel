@@ -1,0 +1,66 @@
+import { ButtonLink, Card, Notice, PageHeader } from "@/components/ui";
+import { signPaths } from "@/lib/content/data";
+import { loadBrand, loadCanvasSizes } from "@/lib/design/data";
+import { shelfFor } from "@/lib/design/templates";
+import { docPaths, type DesignDoc } from "@/lib/design/types";
+import { loadOrg } from "@/lib/tenant";
+import { Gallery, type SavedDesign } from "./gallery";
+
+export const metadata = { title: "Create" };
+
+export default async function CreatePage(props: PageProps<"/o/[slug]/create">) {
+  const { slug } = await props.params;
+  const { supabase, org, userId, canEdit, canUpload } = await loadOrg(slug);
+
+  const [{ brand, saved }, sizes, { data: rows }] = await Promise.all([
+    loadBrand(supabase, org),
+    loadCanvasSizes(supabase, org.id),
+    supabase
+      .from("designs")
+      .select("id, name, width_px, height_px, parts, doc, created_by, updated_at")
+      .eq("org_id", org.id)
+      .order("updated_at", { ascending: false })
+      .limit(60),
+  ]);
+
+  const designs: SavedDesign[] = (rows ?? []).map((d) => ({
+    id: d.id,
+    name: d.name,
+    parts: d.parts,
+    doc: d.doc as DesignDoc,
+    updatedAt: d.updated_at,
+    canChange: canEdit || d.created_by === userId,
+  }));
+  const paths = designs.flatMap((d) => docPaths(d.doc));
+  if (brand.logoPath) paths.push(brand.logoPath);
+  const urls = Object.fromEntries(await signPaths(supabase, paths));
+
+  return (
+    <>
+      <PageHeader
+        title="Create"
+        subtitle="Make wayfinding, welcome and event graphics in your own colours. Saved designs go straight into your library."
+        action={<ButtonLink href={`/o/${slug}/brand`} variant="secondary">Brand kit</ButtonLink>}
+      />
+      {!saved && (
+        <Card className="mb-6 flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <p className="font-semibold">Add your logo and colours first</p>
+            <p className="mt-1 text-sm text-muted">Every template below picks them up automatically. Until then you&apos;ll see sample colours.</p>
+          </div>
+          {canEdit && <ButtonLink href={`/o/${slug}/brand`}>Set up brand kit</ButtonLink>}
+        </Card>
+      )}
+      {!canUpload && <div className="mb-6"><Notice>You can look around, but making graphics needs a contributor role or higher.</Notice></div>}
+      <Gallery
+        slug={slug}
+        brand={brand}
+        sizes={sizes}
+        designs={designs}
+        urls={urls}
+        shelf={shelfFor(org.kind)}
+        canCreate={canUpload}
+      />
+    </>
+  );
+}

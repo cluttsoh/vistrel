@@ -35,7 +35,7 @@ suspension, invitations, support sessions and the queue. It passed locally and o
 ```
 src/app/login, auth/*        sign-in (password, magic link, Google), callbacks, sign-out
 src/app/o                    organization picker (accepts pending invitations)
-src/app/o/[slug]/*           tenant portal: Now playing, Screens (+ simulator), Library, Playlists, Plan ahead, Settings
+src/app/o/[slug]/*           tenant portal: Now playing, Screens (+ simulator), Create, Library, Playlists, Plan ahead, Brand kit, Settings
 src/app/admin/*              staff admin: fleet, organizations, view-as/assist, panel registry, audit log
 src/app/api/vnnox/callback   VNNOX screenshot/status callbacks (stub)
 src/lib/supabase/*           browser, server, proxy and service-role clients
@@ -43,6 +43,7 @@ src/lib/vnnox/*              PlayerPlatform interface, mock, live transport, sig
 src/lib/schedule/resolve.ts  what plays when: one engine for the simulator, Plan ahead and the worker
 src/lib/content/data.ts      server loaders (screens, playlists, schedules) + queue a screen update
 src/components/panel-simulator.tsx   in-browser stand-in for an LED poster
+src/lib/design/*             graphics editor: document model, canvas renderer, templates, brand kit loaders
 src/lib/publish/program.ts   builds a screen's program (default + next 14 days of windows)
 src/lib/publish/enqueue.ts   queues one program job per screen after a change
 src/lib/publish/worker.ts    drains publish_jobs through the player platform
@@ -123,7 +124,21 @@ panel is bound in `panel_vnnox`: in live mode, jobs for unbound screens fail on 
    maps onto VNNOX `POST /v2/player/program/normal` once the endpoint body is confirmed.
 5. In `VNNOX_MODE=mock`, screens without a VNNOX player id use a mock player, so jobs succeed.
 
+## Designs, templates and the brand kit
+
+- A design is a JSON document (`src/lib/design/types.ts`) in real screen pixels. One renderer
+  (`render.ts`, plain Canvas 2D so Safari matches Chrome) draws the editor, the gallery cards and
+  the final image, so a preview can't differ from the panel.
+- Templates (`templates.ts`) are written on a 1080×1920 poster and laid out again for each
+  screen: type scales with the width, spacing follows the height, and side-by-side groups get a
+  wide arrangement. Colours, fonts, logo and the service-times line come from `brand_kits`.
+- Saving renders in the browser, uploads one JPEG per screen to `<org_id>/`, then `saveDesign`
+  records them as ordinary `media` rows (`media.design_id`, `design_part`). Playlists and the
+  publish worker use them unchanged. Saving again replaces the images in place and queues the
+  screens that show them. Deleting a design keeps its images in the library.
+- Fonts are self-hosted from `@fontsource` packages; QR codes use `qrcode-generator`.
+
 ## Next build steps
 
-Team invitations from Settings; emergency messages; panel groups and mosaic; then the VNNOX
+Team invitations from Settings; emergency messages; countdown/clock widgets and seasonal packs for the editor; panel groups and mosaic; then the VNNOX
 bench test to map each endpoint.

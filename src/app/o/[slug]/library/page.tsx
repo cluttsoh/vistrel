@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { ButtonLink, Card, PageHeader } from "@/components/ui";
 import { loadScreens, signPaths, DEFAULT_SIZE } from "@/lib/content/data";
 import { loadOrg } from "@/lib/tenant";
@@ -9,12 +10,20 @@ export default async function LibraryPage(props: PageProps<"/o/[slug]/library">)
   const { slug } = await props.params;
   const { supabase, org, userId, canEdit, canUpload } = await loadOrg(slug);
 
+  const COLUMNS = "id, title, kind, storage_path, width_px, height_px, duration_ms, bytes, uploaded_by, created_at";
   const [{ data: media }, screens, { data: usage }] = await Promise.all([
     supabase
       .from("media")
-      .select("id, title, kind, storage_path, width_px, height_px, duration_ms, bytes, uploaded_by, created_at")
+      .select(`${COLUMNS}, design_id`)
       .eq("org_id", org.id)
-      .order("created_at", { ascending: false }),
+      .order("created_at", { ascending: false })
+      .then(async (res) =>
+        // Until the designs migration is applied, read the library without design links.
+        res.error
+          ? await supabase.from("media").select(COLUMNS).eq("org_id", org.id).order("created_at", { ascending: false })
+              .then((r) => ({ ...r, data: (r.data ?? []).map((m) => ({ ...m, design_id: null as string | null })) }))
+          : res,
+      ),
     loadScreens(supabase, org.id),
     supabase.from("playlist_items").select("media_id").eq("org_id", org.id),
   ]);
@@ -38,7 +47,12 @@ export default async function LibraryPage(props: PageProps<"/o/[slug]/library">)
       <PageHeader
         title="Library"
         subtitle="Your graphics and videos, sized for your screens."
-        action={<ButtonLink href={`/o/${slug}/playlists`} variant="secondary">Playlists</ButtonLink>}
+        action={
+          <div className="flex gap-2">
+            <ButtonLink href={`/o/${slug}/create`}>Create a graphic</ButtonLink>
+            <ButtonLink href={`/o/${slug}/playlists`} variant="secondary">Playlists</ButtonLink>
+          </div>
+        }
       />
 
       {canUpload && (
@@ -98,6 +112,11 @@ export default async function LibraryPage(props: PageProps<"/o/[slug]/library">)
                       {m.bytes ? ` · ${(m.bytes / 1024 / 1024).toFixed(1)} MB` : ""}
                       {count > 0 ? ` · in ${count} playlist slide${count === 1 ? "" : "s"}` : ""}
                     </p>
+                    {m.design_id && (
+                      <Link href={`/o/${slug}/create/${m.design_id}`} className="block min-h-9 content-center text-xs font-medium text-cloud hover:underline">
+                        Edit design
+                      </Link>
+                    )}
                     {canChange && (
                       <form action={deleteMedia}>
                         <input type="hidden" name="slug" value={slug} />
