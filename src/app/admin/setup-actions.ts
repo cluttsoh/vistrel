@@ -21,6 +21,7 @@ import {
   isStaffRole,
   writeStaffAudit,
 } from "@/lib/admin/accounts";
+import { loadModelForRegistration, loadSource } from "@/lib/admin/catalog";
 
 const DB_UPDATE_NEEDED =
   "This needs the latest database update (staff_setup.sql). Paste it in Supabase > SQL Editor, then try again.";
@@ -258,8 +259,20 @@ export async function createDemoOrganization(formData: FormData) {
   const { supabase, userId, email } = await requireStaff("platform_owner", "support");
   const name = str(formData, "name") || "Demo Church";
   const screens = Math.min(6, Math.max(1, Number(formData.get("screens")) || 2));
-  const width = Number(formData.get("width_px")) || 1080;
-  const height = Number(formData.get("height_px")) || 1920;
+  let width = Number(formData.get("width_px")) || 1080;
+  let height = Number(formData.get("height_px")) || 1920;
+  let modelName = "Simulated poster";
+  // A catalog model gives the screens that model's real size. Demo screens stay
+  // out of the catalog's inventory (no model_id), since they aren't hardware.
+  const modelId = str(formData, "model_id");
+  if (modelId) {
+    const picked = await loadModelForRegistration(modelId);
+    if (picked?.source?.width_px && picked.source.height_px) {
+      width = picked.source.width_px;
+      height = picked.source.height_px;
+      modelName = `${picked.model.name} (simulated)`;
+    }
+  }
   const tag = randomBytes(3).toString("hex").toUpperCase();
   const slug = `${slugify(name)}-${tag.toLowerCase()}`;
 
@@ -282,7 +295,7 @@ export async function createDemoOrganization(formData: FormData) {
   const { data: panels, error: panelError } = await supabase.rpc("admin_register_panels", {
     serials,
     target_org: orgId,
-    panel_model: "Simulated poster",
+    panel_model: modelName,
     panel_width: width,
     panel_height: height,
   });
@@ -382,9 +395,38 @@ export async function updatePanel(formData: FormData) {
   const vendor = str(formData, "vendor");
   if (vendor === "novastar" || vendor === "huidu") values.vendor = vendor;
 
+  // Catalog model ("modelId:sourceId"). Choosing a new one fills in the Vistrel
+  // name, size and player brand from that source; keeping the same one leaves
+  // the name alone but still lets staff correct the size by hand.
+  if (formData.has("catalog")) {
+    const choice = str(formData, "catalog");
+    if (!choice) {
+      values.model_id = null;
+      values.model_source_id = null;
+    } else {
+      const [modelId, sourceId] = choice.split(":");
+      const picked = await loadModelForRegistration(modelId);
+      if (!picked) back(page, "error", "That catalog model is gone. Pick another.");
+      values.model = picked.model.name;
+      values.model_id = modelId;
+      values.model_source_id = sourceId || null;
+      if (choice !== str(formData, "catalog_was")) {
+        const source = sourceId ? await loadSource(sourceId) : null;
+        if (sourceId && source?.model_id !== modelId) back(page, "error", "That source belongs to another model.");
+        if (source?.width_px && source.height_px) {
+          values.width_px = source.width_px;
+          values.height_px = source.height_px;
+        }
+        if (source) values.vendor = source.controller_platform;
+      }
+    }
+  }
+
   let { error } = await admin.from("panels").update(values).eq("id", id);
   if (isMissingColumn(error)) {
     delete values.vendor;
+    delete values.model_id;
+    delete values.model_source_id;
     ({ error } = await admin.from("panels").update(values).eq("id", id));
   }
   if (error) back(page, "error", error.message);
