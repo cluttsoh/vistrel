@@ -33,7 +33,7 @@ export default async function FleetOverview() {
         <Tile label="Organizations" value={orgs} sub={`${active} active`} />
         <Tile label="Panels online" value={`${online} of ${panels}`} sub={`${unassigned} not yet assigned`} />
         <Tile label="Publish queue" value={queued} sub={`${failed} failed`} />
-        <Tile label="NovaStar API" value={process.env.VNNOX_MODE === "live" ? "Live" : "Mock"} sub="Set VNNOX_MODE=live once credentials exist" />
+        <Tile label="NovaStar API" value={process.env.VNNOX_MODE === "live" ? "Live" : "Mock"} sub={process.env.VNNOX_APP_KEY ? "Keys set · go live after enterprise auth + a bound panel" : "Add VNNOX keys in Netlify env vars"} />
       </div>
     </>
   );

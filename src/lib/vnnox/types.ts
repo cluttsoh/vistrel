@@ -82,7 +82,23 @@ export interface PlayerStatus {
 
 export interface RegisteredPlayer {
   serialNumber: string;
+  /**
+   * Known once the player has connected to the cloud. VNNOX puts a newly added
+   * serial number on a pending list and only assigns the ID when the device
+   * first comes online, so look it up later with listPlayers().
+   */
+  playerId?: PlayerId;
+}
+
+/** A player on our VNNOX account (GET /v2/player/list). */
+export interface PlayerSummary {
   playerId: PlayerId;
+  serialNumber: string;
+  name: string;
+  online: boolean;
+  lastSeenAt?: string;
+  firmwareVersion?: string;
+  ip?: string;
 }
 
 /** One HTTP exchange with the vendor, for the call log and dashboards. */
@@ -106,12 +122,13 @@ export class PlayerPlatformError extends Error {
   }
 }
 
-/** Thrown by live-adapter methods whose request body is not mapped yet. */
-export class NotImplementedYetError extends PlayerPlatformError {
-  constructor(what: string) {
-    super(`${what} is not wired to VNNOX yet (needs API credentials and a test T/TU player).`, {
-      retryable: false,
-    });
-    this.name = "NotImplementedYetError";
+/**
+ * VNNOX refused an "advanced" endpoint (publish, emergency, controls, add
+ * player) because the account has not passed enterprise authentication.
+ */
+export class VnnoxPermissionError extends PlayerPlatformError {
+  constructor(message: string, raw?: unknown) {
+    super(message, { retryable: false, statusCode: 403, vendorCode: "INSUFFICIENT_PERMISSIONS", raw });
+    this.name = "VnnoxPermissionError";
   }
 }
