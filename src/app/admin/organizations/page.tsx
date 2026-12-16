@@ -2,10 +2,11 @@ import Link from "next/link";
 import { Button, Card, Field, Notice, PageHeader, Select, StatusDot } from "@/components/ui";
 import { requireStaff } from "@/lib/auth";
 import { createOrganization } from "../actions";
+import { createDemoOrganization } from "../setup-actions";
 
 export default async function OrganizationsPage(props: PageProps<"/admin/organizations">) {
   const { supabase, staffRole } = await requireStaff();
-  const { error } = await props.searchParams;
+  const { error, notice } = await props.searchParams;
   const { data: orgs } = await supabase
     .from("organizations")
     .select("id, name, slug, kind, status, plan, created_at, panels(count)")
@@ -17,6 +18,7 @@ export default async function OrganizationsPage(props: PageProps<"/admin/organiz
     <>
       <PageHeader title="Organizations" subtitle="Every church, school and business on Vistrel Cloud." />
       {typeof error === "string" && <div className="mb-4"><Notice tone="error">{error}</Notice></div>}
+      {typeof notice === "string" && <div className="mb-4"><Notice>{notice}</Notice></div>}
       <div className="grid gap-6 lg:grid-cols-[1fr_340px]">
         <Card className="p-0">
           <table className="w-full text-sm">
@@ -54,6 +56,23 @@ export default async function OrganizationsPage(props: PageProps<"/admin/organiz
               <Field label="Time zone" name="time_zone" defaultValue="America/New_York" />
               <Field label="Owner email" name="owner_email" type="email" required hint="They get an invitation by email." />
               <Button className="w-full">Create and invite owner</Button>
+            </form>
+          </Card>
+        )}
+
+        {canCreate && (
+          <Card className="lg:col-start-2">
+            <h2 className="mb-1 text-lg font-semibold">Make a demo church</h2>
+            <p className="mb-4 text-xs text-muted">For sales demos and training: you become its owner and its screens are simulated (no real panel needed).</p>
+            <form action={createDemoOrganization} className="space-y-4">
+              <Field label="Name" name="name" defaultValue="Demo Church" />
+              <div className="grid grid-cols-3 gap-3">
+                <Field label="Screens" name="screens" type="number" min={1} max={6} defaultValue={2} />
+                <Field label="Width" name="width_px" type="number" min={1} defaultValue={1080} />
+                <Field label="Height" name="height_px" type="number" min={1} defaultValue={1920} />
+              </div>
+              <Field label="Time zone" name="time_zone" defaultValue="America/New_York" />
+              <Button variant="secondary" className="w-full">Create demo church</Button>
             </form>
           </Card>
         )}

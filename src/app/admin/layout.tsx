@@ -7,6 +7,7 @@ const nav = [
   { href: "/admin/organizations", label: "Organizations" },
   { href: "/admin/panels", label: "Panel registry" },
   { href: "/admin/audit", label: "Audit log" },
+  { href: "/admin/staff", label: "Staff", ownerOnly: true },
 ];
 
 export default async function AdminLayout({ children }: LayoutProps<"/admin">) {
@@ -22,14 +23,14 @@ export default async function AdminLayout({ children }: LayoutProps<"/admin">) {
             </span>
           </div>
           <div className="flex items-center gap-4 text-xs text-muted">
-            <span>{email} · {staffRole.replace("_", " ")}</span>
+            <Link href="/account" className="hover:text-snow">{email} · {staffRole.replace("_", " ")}</Link>
             <form action="/auth/signout" method="post">
               <button className="hover:text-snow">Sign out</button>
             </form>
           </div>
         </div>
         <nav className="flex gap-1 overflow-x-auto px-4 sm:px-6">
-          {nav.map((n) => (
+          {nav.filter((n) => !n.ownerOnly || staffRole === "platform_owner").map((n) => (
             <Link key={n.href} href={n.href} className="whitespace-nowrap px-3 py-2 text-sm text-muted hover:text-snow">
               {n.label}
             </Link>

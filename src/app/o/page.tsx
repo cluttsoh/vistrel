@@ -35,7 +35,9 @@ export default async function OrgPicker() {
         </form>
       </div>
       <h1 className="mb-1 text-2xl font-bold">Where are you working today?</h1>
-      <p className="mb-6 text-sm text-muted">Signed in as {email}</p>
+      <p className="mb-6 text-sm text-muted">
+        Signed in as {email} · <Link href="/account" className="text-cloud hover:underline">Your account and password</Link>
+      </p>
 
       {staffRole && (
         <Card className="mb-6 border-cloud/50">
