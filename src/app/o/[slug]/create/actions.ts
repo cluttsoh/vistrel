@@ -93,7 +93,7 @@ async function writeCountdownPages(doc: DesignDoc, orgId: string, timeZone: stri
 }
 
 export async function saveDesign(input: SaveDesignInput): Promise<{ id?: string; error?: string; warning?: string }> {
-  const { supabase, org, userId, canUpload } = await loadOrg(input.slug);
+  const { supabase, org, userId, canUpload, homeCampusId, needsApproval } = await loadOrg(input.slug);
   const admin = createAdminClient();
   const uploaded = input.parts.map((p) => p.storagePath).filter((p) => ownPath(p, org.id));
   const fail = async (error: string) => {
@@ -174,6 +174,8 @@ export async function saveDesign(input: SaveDesignInput): Promise<{ id?: string;
         uploaded_by: userId,
         design_id: designId,
         design_part: p.part,
+        // Campus members' graphics belong to their campus; church-wide ones to the shared library.
+        ...(homeCampusId ? { campus_id: homeCampusId } : {}),
       });
       if (error) return fail("The image couldn't be added to your library.");
     }
@@ -193,6 +195,9 @@ export async function saveDesign(input: SaveDesignInput): Promise<{ id?: string;
 
   revalidatePath(`/o/${input.slug}/library`);
   revalidatePath(`/o/${input.slug}/create`);
+  if (needsApproval) {
+    return { id: designId, warning: "Saved. An editor approves it before it can go on screens." };
+  }
   return pagesOk
     ? { id: designId }
     : { id: designId, warning: "Saved. The countdown will tick live on screens after one quick database update; until then it shows the number as of today." };

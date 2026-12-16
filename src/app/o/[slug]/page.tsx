@@ -8,20 +8,22 @@ import type { Wall } from "@/lib/schedule/walls";
 import { loadOrg } from "@/lib/tenant";
 import { OfflineBanner } from "@/components/offline-banner";
 import { loadOpenAlerts } from "@/lib/health/data";
+import { loadPendingCounts } from "@/lib/approvals/data";
 
 // "Now playing": one card per screen, each a live simulator of what the
 // schedule puts on it. Real panel snapshots arrive with the VNNOX integration.
 export default async function TenantHome(props: PageProps<"/o/[slug]">) {
   const { slug } = await props.params;
-  const { supabase, org, words } = await loadOrg(slug);
+  const { supabase, org, words, userId, canPublish } = await loadOrg(slug);
 
   const walls = await loadWalls(supabase, org.id).catch(() => [] as Wall[]);
-  const [panels, rows, playlists, emergency, alerts] = await Promise.all([
+  const [panels, rows, playlists, emergency, alerts, pending] = await Promise.all([
     loadScreens(supabase, org.id, walls),
     loadScheduleRows(supabase, org.id),
     loadPlaylists(supabase, org.id),
     loadEmergencyState(supabase, org.id),
     loadOpenAlerts(supabase, org.id),
+    loadPendingCounts(supabase, org.id, userId, canPublish),
   ]);
   const [designParts, takeovers] = await Promise.all([
     loadDesignParts(supabase, playlists),
@@ -32,6 +34,19 @@ export default async function TenantHome(props: PageProps<"/o/[slug]">) {
     <>
       <PageHeader title="Now playing" subtitle={`What's on every screen at your ${words.org}.`} />
       <OfflineBanner slug={slug} alerts={alerts} names={new Map(panels.map((p) => [p.id, p.name]))} />
+      {(pending.toReview > 0 || pending.mine > 0) && (
+        <Link
+          href={`/o/${slug}/approvals`}
+          className="mb-6 flex items-center justify-between gap-3 rounded-2xl border border-amber-400/60 bg-amber-400/10 px-4 py-3 text-sm hover:border-amber-300"
+        >
+          <span>
+            {pending.toReview > 0
+              ? `${pending.toReview} suggestion${pending.toReview === 1 ? " is" : "s are"} waiting for your approval.`
+              : `${pending.mine} of your suggestion${pending.mine === 1 ? " is" : "s are"} waiting for an editor.`}
+          </span>
+          <span className="font-semibold text-amber-300">{pending.toReview > 0 ? "Review" : "See status"}</span>
+        </Link>
+      )}
 
       <div className="mb-8 grid gap-3 sm:grid-cols-3">
         <ButtonLink href={`/o/${slug}/playlists`} className="min-h-16 text-base">Change what&apos;s showing</ButtonLink>

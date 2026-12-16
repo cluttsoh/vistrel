@@ -19,6 +19,12 @@ function back(slug: string, formData: FormData, extra: Record<string, string> = 
   return `/o/${slug}/schedule${q ? `?${q}` : ""}`;
 }
 
+/** Why the database refused a plan, in plain words. */
+function planError(error: { code?: string } | null): string {
+  if (error?.code === "23514") return "That playlist belongs to another campus. Pick a shared playlist or one from this screen's campus.";
+  return "Couldn't save that plan. Only editors for that screen's campus can change its schedule.";
+}
+
 const isTime = (v: string) => /^([01]\d|2[0-3]):[0-5]\d$/.test(v);
 const isDate = (v: string) => /^\d{4}-\d{2}-\d{2}$/.test(v);
 
@@ -65,14 +71,14 @@ export async function savePlan(formData: FormData) {
   // reference (playlist, screen, group) inside this organization.
   if (editId) {
     const { data, error } = await supabase.from("schedules").update(values).eq("id", editId).select("id").maybeSingle();
-    if (error || !data) fail("Couldn't save that plan. Only editors can change the schedule.");
+    if (error || !data) fail(planError(error));
   } else {
     const rows = targets.map((t) => {
       const [type, id] = t.split(":");
       return { ...values, created_by: userId, panel_id: type === "panel" ? id : null, panel_group_id: type === "group" ? id : null };
     });
     const { error } = await supabase.from("schedules").insert(rows);
-    if (error) fail("Couldn't save that plan. Only editors can change the schedule.");
+    if (error) fail(planError(error));
   }
 
   await queueScreenUpdate(org.id, "schedule changed", userId);
@@ -127,7 +133,7 @@ export async function setDefaultPlaylist(formData: FormData) {
         created_by: userId,
       }));
     }
-    if (error) redirect(back(slug, formData, { error: "Only editors can change the schedule." }));
+    if (error) redirect(back(slug, formData, { error: planError(error) }));
   }
 
   await queueScreenUpdate(org.id, "default playlist changed", userId);

@@ -1,6 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
 import { queueScreenUpdate } from "@/lib/content/data";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { loadOrg } from "@/lib/tenant";
@@ -16,14 +17,17 @@ export interface NewMedia {
   bytes: number;
   md5: string;
   title: string;
+  /** Campus that owns it; null = the shared library. */
+  campusId?: string | null;
 }
 
 const MIME = new Set(["image/jpeg", "image/png", "image/webp", "image/gif", "video/mp4"]);
 
 /** Records a file the browser already uploaded to the org's storage folder. */
 export async function registerMedia(input: NewMedia): Promise<{ error?: string }> {
-  const { supabase, org, userId, canUpload } = await loadOrg(input.slug);
+  const { supabase, org, userId, canUpload, uploadPlaces, homeCampusId } = await loadOrg(input.slug);
   if (!canUpload) return { error: "You don't have permission to upload." };
+  const campusId = input.campusId !== undefined && uploadPlaces.includes(input.campusId ?? null) ? (input.campusId ?? null) : homeCampusId;
   if (!input.storagePath.startsWith(`${org.id}/`) || input.storagePath.includes("..")) {
     return { error: "That file isn't in your library folder." };
   }
@@ -42,6 +46,7 @@ export async function registerMedia(input: NewMedia): Promise<{ error?: string }
     md5: /^[a-f0-9]{32}$/.test(input.md5) ? input.md5 : null,
     title: input.title.trim().slice(0, 120) || null,
     uploaded_by: userId,
+    ...(campusId ? { campus_id: campusId } : {}),
   });
   if (error) {
     // Don't leave an orphaned file behind.
@@ -82,4 +87,24 @@ export async function deleteMedia(formData: FormData) {
   if (count) await queueScreenUpdate(org.id, "graphic deleted", userId);
   revalidatePath(`/o/${slug}/library`);
   revalidatePath(`/o/${slug}/playlists`);
+}
+
+/** Moves a graphic to a campus (or the shared library) and sets whether every campus may use it. */
+export async function setMediaPlace(formData: FormData) {
+  const slug = String(formData.get("slug"));
+  const { supabase, publishPlaces } = await loadOrg(slug);
+  const raw = String(formData.get("campus_id") ?? "");
+  const campusId = raw || null;
+  if (!publishPlaces.includes(campusId)) throw new Error("You can only move graphics to a campus you edit for.");
+  const { data, error } = await supabase
+    .from("media")
+    .update({ campus_id: campusId, shared_across_campuses: formData.get("shared") === "on" })
+    .eq("id", String(formData.get("id")))
+    .select("id")
+    .maybeSingle();
+  if (error || !data) {
+    const params = new URLSearchParams({ error: error?.code === "23514" ? error.message : "You can't move this graphic." });
+    redirect(`/o/${slug}/library?${params}`);
+  }
+  revalidatePath(`/o/${slug}/library`);
 }

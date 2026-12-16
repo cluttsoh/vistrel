@@ -166,7 +166,11 @@ interface MediaRow {
   duration_ms: number | null;
   design_id?: string | null;
   design_part?: number | null;
+  /** Only approved graphics reach screens. Missing before the approvals update. */
+  approval_status?: "approved" | "pending" | "rejected";
 }
+
+const approved = (m: MediaRow) => !m.approval_status || m.approval_status === "approved";
 
 interface ItemRow {
   playlist_id: string;
@@ -200,21 +204,22 @@ async function loadSlides(db: SupabaseClient, playlistIds: string[], timeZone = 
       .select(`playlist_id, position, duration_seconds, transition, media(${cols})`)
       .in("playlist_id", playlistIds)
       .order("position");
-  let res = await query(`${MEDIA_COLUMNS}, design_id, design_part`);
+  let res = await query(`${MEDIA_COLUMNS}, design_id, design_part, approval_status`);
+  if (res.error) res = await query(`${MEDIA_COLUMNS}, design_id, design_part`);
   if (res.error) res = await query(MEDIA_COLUMNS);
   if (res.error) throw new Error(res.error.message);
-  const rows = (res.data ?? []) as unknown as ItemRow[];
+  // A contributor's graphic stays off screens until an editor approves it.
+  const rows = ((res.data ?? []) as unknown as ItemRow[]).filter((r) => r.media && approved(r.media));
 
   // Every slice of each design that appears, so each screen can get its own.
   const designIds = [...new Set(rows.map((r) => r.media?.design_id).filter(Boolean) as string[])];
   let siblings: MediaRow[] = [];
   if (designIds.length > 0) {
-    const { data, error: sErr } = await db
-      .from("media")
-      .select(`${MEDIA_COLUMNS}, design_id, design_part`)
-      .in("design_id", designIds);
-    if (sErr) throw new Error(sErr.message);
-    siblings = (data ?? []) as MediaRow[];
+    const sib = (cols: string) => db.from("media").select(cols).in("design_id", designIds);
+    let sres = await sib(`${MEDIA_COLUMNS}, design_id, design_part, approval_status`);
+    if (sres.error) sres = await sib(`${MEDIA_COLUMNS}, design_id, design_part`);
+    if (sres.error) throw new Error(sres.error.message);
+    siblings = ((sres.data ?? []) as unknown as MediaRow[]).filter(approved);
   }
 
   const docs = await loadDesignDocs(db, designIds);
