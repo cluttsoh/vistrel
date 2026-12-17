@@ -52,6 +52,21 @@ export function cleanMotion(m: unknown): Motion | undefined {
   return { effect: o.effect, seconds, amount, ...(color ? { color } : {}) };
 }
 
+/** Longest video background clip that's kept: longer clips play their first 30 seconds. */
+export const VIDEO_MAX_SECONDS = 30;
+
+/** Whether the design saves as a looping video: it has movement or a video background. */
+export function isMoving(doc: Pick<DesignDoc, "motion" | "photo">): boolean {
+  return !!doc.motion || !!doc.photo?.video;
+}
+
+/** Seconds in one saved loop. Movement sets it; otherwise the background clip's length. */
+export function loopSeconds(doc: Pick<DesignDoc, "motion" | "photo">): number {
+  if (doc.motion) return doc.motion.seconds;
+  const v = doc.photo?.video?.seconds ?? 0;
+  return Math.min(VIDEO_MAX_SECONDS, Math.max(2, Math.round(v * 10) / 10 || 10));
+}
+
 /** Loop position 0..1 for a time in seconds. */
 export function loopPos(m: Motion, t: number): number {
   const u = (t % m.seconds) / m.seconds;

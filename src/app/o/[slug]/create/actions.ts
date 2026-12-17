@@ -11,6 +11,7 @@ import type { DesignDoc, FontKey, WidgetLayer } from "@/lib/design/types";
 import { fontFile } from "@/lib/design/widgets";
 import { queueScreenUpdate } from "@/lib/content/data";
 import { checkDoc } from "@/lib/design/validate";
+import { isMoving } from "@/lib/design/motion";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { discardUploads, isLibraryFilePath } from "@/lib/storage/discard";
 import { loadOrg } from "@/lib/tenant";
@@ -114,7 +115,7 @@ export async function saveDesign(input: SaveDesignInput): Promise<{ id?: string;
   for (const p of input.parts) {
     const video = p.kind === "video";
     if (video !== /\.mp4$/i.test(p.storagePath)) return fail("A saved file has the wrong type.");
-    if (video && (!checked.doc.motion || !(Number(p.durationMs) > 0 && Number(p.durationMs) <= 120_000))) return fail("The video is missing its length.");
+    if (video && (!isMoving(checked.doc) || !(Number(p.durationMs) > 0 && Number(p.durationMs) <= 120_000))) return fail("The video is missing its length.");
   }
   const pagesOk = await writeCountdownPages(checked.doc, org.id, org.time_zone || "America/New_York");
 

@@ -10,6 +10,7 @@ import { loadOrg } from "@/lib/tenant";
 import { imagesConfigured } from "@/lib/ai/image";
 import { aiImagesLeft } from "@/lib/ai/usage";
 import { SOURCE_INFO, stockSource } from "@/lib/design/stock";
+import { loadCustomFonts } from "@/lib/design/fonts-data";
 import type { EditorPhoto } from "../photo-actions";
 import { Editor, type LibraryPicture } from "./editor";
 import type { SetSibling } from "./set-dialog";
@@ -21,7 +22,7 @@ export default async function DesignPage(props: PageProps<"/o/[slug]/create/[id]
   const search = await props.searchParams;
   const { supabase, org, userId, canEdit, canUpload } = await loadOrg(slug);
 
-  const [{ brand }, sizes, { data: media }] = await Promise.all([
+  const [{ brand }, sizes, { data: media }, { data: clips }] = await Promise.all([
     loadBrand(supabase, org),
     loadCanvasSizes(supabase, org.id),
     supabase
@@ -32,6 +33,14 @@ export default async function DesignPage(props: PageProps<"/o/[slug]/create/[id]
       .is("design_id", null)
       .order("created_at", { ascending: false })
       .limit(60),
+    supabase
+      .from("media")
+      .select("title, storage_path, duration_ms")
+      .eq("org_id", org.id)
+      .eq("kind", "video")
+      .is("design_id", null)
+      .order("created_at", { ascending: false })
+      .limit(30),
   ]);
 
   let doc: DesignDoc;
@@ -74,16 +83,18 @@ export default async function DesignPage(props: PageProps<"/o/[slug]/create/[id]
 
   // Free photos and AI backgrounds this church brought in before.
   const aiOn = imagesConfigured();
-  const [{ data: assetRows }, aiLeft] = await Promise.all([
+  const [{ data: assetRows }, aiLeft, fonts] = await Promise.all([
     createAdminClient()
       .from("design_assets")
       .select("id, kind, storage_path, width_px, height_px, title, credit, credit_url")
       .eq("org_id", org.id)
       .eq("status", "ready")
+      .in("kind", ["stock", "ai"])
       .not("storage_path", "is", null)
       .order("created_at", { ascending: false })
       .limit(48),
     aiOn ? aiImagesLeft(org.id) : Promise.resolve(0),
+    loadCustomFonts(supabase, org.id),
   ]);
 
   const pictures: LibraryPicture[] = (media ?? []).map((m) => ({
@@ -106,7 +117,7 @@ export default async function DesignPage(props: PageProps<"/o/[slug]/create/[id]
   }
 
   const assetPaths = (assetRows ?? []).map((a) => a.storage_path as string);
-  const paths = [...docPaths(doc), ...pictures.map((p) => p.path), ...assetPaths, ...siblings.flatMap((s) => docPaths(s.doc))];
+  const paths = [...docPaths(doc), ...pictures.map((p) => p.path), ...(clips ?? []).map((c) => c.storage_path as string), ...assetPaths, ...siblings.flatMap((s) => docPaths(s.doc))];
   if (brand.logoPath) paths.push(brand.logoPath);
   const urls = Object.fromEntries(await signPaths(supabase, paths));
   const photos: EditorPhoto[] = (assetRows ?? [])
@@ -154,6 +165,10 @@ export default async function DesignPage(props: PageProps<"/o/[slug]/create/[id]
       photos={photos}
       sizes={sizes}
       siblings={siblings}
+      fonts={fonts}
+      videos={(clips ?? [])
+        .filter((c) => urls[c.storage_path as string])
+        .map((c) => ({ path: c.storage_path as string, title: (c.title as string | null) ?? "Video", seconds: ((c.duration_ms as number | null) ?? 0) / 1000, url: urls[c.storage_path as string] }))}
       photoTools={{ stock: !!stockSource(), stockSource: stockSource() ? SOURCE_INFO[stockSource()!] : null, ai: aiOn, aiLeft }}
     />
   );

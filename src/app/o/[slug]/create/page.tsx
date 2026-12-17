@@ -1,6 +1,7 @@
 import { ButtonLink, Card, Notice, PageHeader } from "@/components/ui";
 import { signPaths } from "@/lib/content/data";
 import { loadBrand, loadCanvasSizes } from "@/lib/design/data";
+import { loadCustomFonts } from "@/lib/design/fonts-data";
 import { shelfFor } from "@/lib/design/templates";
 import { docPaths, type DesignDoc } from "@/lib/design/types";
 import { aiConfigured, monthlyLimit } from "@/lib/ai/run";
@@ -47,7 +48,7 @@ export default async function CreatePage(props: PageProps<"/o/[slug]/create">) {
   }));
   const paths = designs.flatMap((d) => docPaths(d.doc));
   if (brand.logoPath) paths.push(brand.logoPath);
-  const urls = Object.fromEntries(await signPaths(supabase, paths));
+  const [urls, fonts] = await Promise.all([signPaths(supabase, paths).then((m) => Object.fromEntries(m)), loadCustomFonts(supabase, org.id)]);
 
   return (
     <>
@@ -83,6 +84,7 @@ export default async function CreatePage(props: PageProps<"/o/[slug]/create">) {
         shelf={shelfFor(org.kind)}
         canCreate={canUpload}
         timeZone={org.time_zone || "America/New_York"}
+        fonts={fonts}
       />
     </>
   );

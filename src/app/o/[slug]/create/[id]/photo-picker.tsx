@@ -16,6 +16,8 @@ export interface PickedPicture {
   credit?: string;
   /** a signed URL for pictures the page didn't know about yet */
   url?: string;
+  /** set when a library video clip was picked as the background */
+  video?: { seconds: number };
 }
 
 export interface PhotoTools {
@@ -26,7 +28,7 @@ export interface PhotoTools {
   aiLeft: number;
 }
 
-type Tab = "library" | "stock" | "ai";
+type Tab = "library" | "video" | "stock" | "ai";
 
 const IDEAS = ["sunrise over hills", "candles in a dark church", "autumn leaves", "worship hands raised", "open bible", "snowy pine forest", "ocean waves", "wheat field", "city lights at night", "spring flowers"];
 const AI_IDEAS = ["a quiet sunrise over a misty valley", "warm candlelight with soft bokeh", "a starry night sky over a small chapel", "golden wheat field at harvest", "gentle watercolour olive branches", "an empty wooden cross on a hill at dawn"];
@@ -43,6 +45,7 @@ export function PhotoPicker({
   urls,
   photos,
   tools,
+  videos = [],
   onClose,
   onPick,
 }: {
@@ -52,6 +55,8 @@ export function PhotoPicker({
   urls: Record<string, string>;
   photos: EditorPhoto[];
   tools: PhotoTools;
+  /** library clips, offered only for the background */
+  videos?: { path: string; title: string; seconds: number; url: string }[];
   onClose: () => void;
   onPick: (p: PickedPicture) => void;
 }) {
@@ -68,6 +73,7 @@ export function PhotoPicker({
 
   const tabs: { key: Tab; label: string }[] = [
     { key: "library", label: "Your pictures" },
+    ...(videos.length ? [{ key: "video" as const, label: "Your video clips" }] : []),
     { key: "stock", label: "Free photos" },
     { key: "ai", label: "Make one with AI" },
   ];
@@ -95,6 +101,24 @@ export function PhotoPicker({
         <div className="min-h-0 flex-1 overflow-y-auto p-5">
           {tab === "library" && (
             <LibraryTab slug={slug} pictures={pictures} urls={urls} photos={found} onPick={onPick} onPickPhoto={pickPhoto} />
+          )}
+          {tab === "video" && (
+            <div className="space-y-3">
+              <p className="text-xs text-muted">The clip plays on a loop behind your words, and the design saves as a video. Clips over 30 seconds play their first 30 seconds.</p>
+              <Grid>
+                {videos.map((v) => (
+                  <li key={v.path}>
+                    <button
+                      onClick={() => onPick({ path: v.path, title: v.title, width: null, height: null, url: v.url, video: { seconds: v.seconds } })}
+                      className="block w-full overflow-hidden rounded-lg text-left ring-1 ring-line hover:ring-cloud"
+                    >
+                      <video src={`${v.url}#t=0.1`} muted playsInline preload="metadata" className="aspect-square w-full bg-black object-cover" />
+                      <span className="block truncate px-2 py-1 text-xs">{v.title}{v.seconds ? ` · ${Math.round(v.seconds)}s` : ""}</span>
+                    </button>
+                  </li>
+                ))}
+              </Grid>
+            </div>
           )}
           {tab === "stock" &&
             (tools.stock ? (

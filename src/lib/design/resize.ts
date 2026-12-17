@@ -299,7 +299,7 @@ const SHARED: Record<Layer["kind"], string[]> = {
   shape: ["shape", "fill"],
   glow: ["color", "strength"],
   arrow: ["direction", "color", "badge", "badgeColor", "badgeGlow", "weight"],
-  image: ["src", "fit", "monogramColor"],
+  image: ["src", "fit", "monogramColor", "adjust"],
   qr: ["value", "color", "background"],
   art: ["art", "colors"],
   widget: ["widget", "label", "plate", "border", "valueColor", "labelColor", "font", "weight", "hour12", "showDate", "target", "units", "done", "place", "lat", "lon", "unit"],

@@ -13,7 +13,7 @@ import "@fontsource-variable/caveat/index.css";
 import "@fontsource/bebas-neue/index.css";
 
 import { useEffect, useState } from "react";
-import { FONTS } from "@/lib/design/types";
+import { FONTS, customFamily, registerCustomFont, type CustomFontKey } from "@/lib/design/types";
 
 let fontsReady: Promise<void> | null = null;
 
@@ -124,4 +124,41 @@ export async function loadPictures(urls: Record<string, string>): Promise<Map<st
     }),
   );
   return out;
+}
+
+// ---------------------------------------------------------------------------
+// Fonts a church uploaded
+// ---------------------------------------------------------------------------
+const customFonts = new Map<string, Promise<boolean>>();
+
+/** Loads one uploaded font under its design family name. Resolves false if the file won't load. */
+export function loadCustomFont(key: CustomFontKey, url: string): Promise<boolean> {
+  let p = customFonts.get(key);
+  if (!p) {
+    p = new FontFace(customFamily(key), `url(${JSON.stringify(url)})`, { display: "block" })
+      .load()
+      .then((face) => {
+        document.fonts.add(face);
+        return true;
+      })
+      .catch(() => false);
+    customFonts.set(key, p);
+  }
+  return p;
+}
+
+/** Loads the church's own fonts and names them for menus; true once they're ready. */
+export function useCustomFonts(fonts: { key: CustomFontKey; label: string; url: string }[]): boolean {
+  const [ready, setReady] = useState(fonts.length === 0);
+  const key = fonts.map((f) => f.key).join("|");
+  useEffect(() => {
+    let live = true;
+    for (const f of fonts) registerCustomFont(f.key, f.label);
+    Promise.all(fonts.map((f) => loadCustomFont(f.key, f.url))).then(() => live && setReady(true));
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
+  return ready;
 }
