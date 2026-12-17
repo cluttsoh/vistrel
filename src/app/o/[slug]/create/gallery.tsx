@@ -2,13 +2,14 @@
 
 import Link from "next/link";
 import { useMemo, useState } from "react";
-import { usePictures, useFontsReady } from "@/components/design/assets";
+import { useCustomFonts, usePictures, useFontsReady } from "@/components/design/assets";
 import { DesignPreview } from "@/components/design/design-preview";
 import { ConfirmButton } from "@/components/confirm-button";
 import { Card, Select } from "@/components/ui";
 import type { CanvasSize } from "@/lib/design/data";
 import { blankDoc, CATEGORIES, PACKS, TEMPLATES, type PackId, type Shelf, type TemplateCategory } from "@/lib/design/templates";
-import type { Brand, DesignDoc } from "@/lib/design/types";
+import type { Brand, CustomFontKey, DesignDoc } from "@/lib/design/types";
+import { isMoving } from "@/lib/design/motion";
 import { addPack, deleteDesign, duplicateDesign } from "./actions";
 
 export interface SavedDesign {
@@ -30,12 +31,16 @@ interface Props {
   shelf: Shelf;
   canCreate: boolean;
   timeZone: string;
+  /** the church's uploaded fonts */
+  fonts: { key: CustomFontKey; label: string; url: string }[];
 }
 
 const CARD_W = 180;
 
-export function Gallery({ slug, brand, sizes, designs, urls, shelf, canCreate, timeZone }: Props) {
-  const ready = useFontsReady();
+export function Gallery({ slug, brand, sizes, designs, urls, shelf, canCreate, timeZone, fonts }: Props) {
+  const builtIn = useFontsReady();
+  const custom = useCustomFonts(fonts);
+  const ready = builtIn && custom;
   const images = usePictures(urls);
   const [sizeKey, setSizeKey] = useState(sizes[0].key);
   const [category, setCategory] = useState<TemplateCategory | "all">("all");
@@ -77,7 +82,7 @@ export function Gallery({ slug, brand, sizes, designs, urls, shelf, canCreate, t
                     <p className="text-xs text-muted">
                       {d.doc.width}×{d.doc.height}
                       {d.parts > 1 && !d.doc.series?.social ? ` · ${d.parts} screens` : ""}
-                      {d.doc.motion ? " · moving" : ""}
+                      {isMoving(d.doc) ? " · moving" : ""}
                     </p>
                     {d.doc.series && (
                       <p className="truncate text-xs font-medium text-violet-ink" title="One design in several sizes, kept in step">

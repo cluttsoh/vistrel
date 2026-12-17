@@ -7,7 +7,7 @@
  * property) so Safari and iPad draw the same picture as Chrome.
  */
 import qrcode from "qrcode-generator";
-import { FONTS, initials, type ArrowLayer, type ArtLayer, type Brand, type DesignDoc, type ImageLayer, type Layer, type Paint, type QrLayer, type ShapeLayer, type TextLayer, type WidgetLayer } from "./types";
+import { fontInfo, initials, type ArrowLayer, type ArtLayer, type Brand, type DesignDoc, type ImageLayer, type Layer, type PictureAdjust, type Paint, type QrLayer, type ShapeLayer, type TextLayer, type WidgetLayer } from "./types";
 import {
   clockText,
   countdownCells,
@@ -48,7 +48,7 @@ export interface RenderAssets {
 }
 
 export function fontString(l: Pick<TextLayer, "font" | "weight" | "italic">, size: number): string {
-  const f = FONTS[l.font] ?? FONTS.inter;
+  const f = fontInfo(l.font);
   const italic = l.italic && f.italic ? "italic " : "";
   return `${italic}${Math.round(l.weight)} ${size.toFixed(2)}px "${f.family}", sans-serif`;
 }
@@ -304,18 +304,63 @@ function drawQr(ctx: Ctx, l: QrLayer) {
 // ---------------------------------------------------------------------------
 // Pictures and the logo
 // ---------------------------------------------------------------------------
-function drawPicture(ctx: Ctx, img: CanvasImageSource & { width: number; height: number }, b: Box, fit: "contain" | "cover", radius = 0) {
-  const iw = img.width || 1;
-  const ih = img.height || 1;
-  const scale = fit === "cover" ? Math.max(b.w / iw, b.h / ih) : Math.min(b.w / iw, b.h / ih);
+let pictureScratch: HTMLCanvasElement | OffscreenCanvas | null = null;
+function pictureCanvas(w: number, h: number) {
+  if (!pictureScratch) pictureScratch = typeof OffscreenCanvas !== "undefined" ? new OffscreenCanvas(w, h) : document.createElement("canvas");
+  pictureScratch.width = w;
+  pictureScratch.height = h;
+  return pictureScratch;
+}
+
+function drawPicture(ctx: Ctx, img: CanvasImageSource & { width: number; height: number }, b: Box, fit: "contain" | "cover", radius = 0, adj?: PictureAdjust) {
+  // A playing <video> reports its picture size separately from its element size.
+  const iw = ("videoWidth" in img ? img.videoWidth : img.width) || 1;
+  const ih = ("videoHeight" in img ? img.videoHeight : img.height) || 1;
+  const zoom = adj?.zoom ?? 1;
+  const scale = (fit === "cover" ? Math.max(b.w / iw, b.h / ih) : Math.min(b.w / iw, b.h / ih)) * zoom;
   const dw = iw * scale;
   const dh = ih * scale;
+  // Overflow is shared out by the focus point; a smaller picture sits by it too.
+  const x = b.x + (b.w - dw) * (adj?.fx ?? 0.5);
+  const y = b.y + (b.h - dh) * (adj?.fy ?? 0.5);
   ctx.save();
-  if (radius > 0 || fit === "cover") {
+  if (radius > 0 || fit === "cover" || dw > b.w + 0.5 || dh > b.h + 0.5) {
     roundRect(ctx, b, radius);
     ctx.clip();
   }
-  ctx.drawImage(img, b.x + (b.w - dw) / 2, b.y + (b.h - dh) / 2, dw, dh);
+  if (adj?.flip) {
+    ctx.translate(x + dw / 2, 0);
+    ctx.scale(-1, 1);
+    ctx.translate(-(x + dw / 2), 0);
+  }
+  let source: CanvasImageSource = img;
+  if (adj?.mono || adj?.tint) {
+    // Colour changes are made on a copy, so they only touch the picture's own pixels.
+    const m = ctx.getTransform();
+    const k = Math.min(1, Math.max(0.05, Math.hypot(m.a, m.b)) * Math.max(dw / iw, dh / ih));
+    const c = pictureCanvas(Math.max(1, Math.round(iw * k)), Math.max(1, Math.round(ih * k)));
+    const g = c.getContext("2d") as CanvasRenderingContext2D | null;
+    if (g) {
+      g.drawImage(img, 0, 0, c.width, c.height);
+      if (adj.mono) {
+        g.globalCompositeOperation = "saturation";
+        g.fillStyle = "#808080";
+        g.fillRect(0, 0, c.width, c.height);
+      }
+      if (adj.tint) {
+        g.globalCompositeOperation = "color";
+        g.globalAlpha = adj.tint.amount;
+        g.fillStyle = adj.tint.color;
+        g.fillRect(0, 0, c.width, c.height);
+        g.globalAlpha = 1;
+      }
+      g.globalCompositeOperation = "destination-in";
+      g.drawImage(img, 0, 0, c.width, c.height);
+      g.globalCompositeOperation = "source-over";
+      source = c;
+    }
+  }
+  ctx.drawImage(source, x, y, dw, dh);
   ctx.restore();
 }
 
@@ -323,7 +368,7 @@ function drawImage(ctx: Ctx, l: ImageLayer, assets: RenderAssets) {
   const path = l.src.type === "logo" ? assets.brand.logoPath : l.src.path;
   const img = path ? assets.images.get(path) : undefined;
   if (img) {
-    drawPicture(ctx, img, l, l.fit, l.radius);
+    drawPicture(ctx, img, l, l.fit, l.radius, l.adjust);
     return;
   }
   if (l.src.type === "logo") {
@@ -1145,7 +1190,8 @@ export function renderDoc(ctx: Ctx, doc: DesignDoc, assets: RenderAssets, opts: 
   ctx.fillRect(0, 0, doc.width, doc.height);
 
   if (doc.photo) {
-    const img = assets.images.get(doc.photo.path);
+    // A video background shows its current frame, or its first-frame picture when still.
+    const img = assets.images.get(doc.photo.path) ?? (doc.photo.video?.poster ? assets.images.get(doc.photo.video.poster) : undefined);
     if (img) {
       const mv = photoMove(doc, u);
       ctx.save();
@@ -1154,7 +1200,7 @@ export function renderDoc(ctx: Ctx, doc: DesignDoc, assets: RenderAssets, opts: 
         ctx.scale(mv.scale, mv.scale);
         ctx.translate(-doc.width / 2, -doc.height / 2);
       }
-      drawPicture(ctx, img, full, "cover");
+      drawPicture(ctx, img, full, "cover", 0, doc.photo.adjust);
       ctx.restore();
       ctx.fillStyle = `rgba(0,0,0,${Math.min(0.95, Math.max(0, doc.photo.dim))})`;
       ctx.fillRect(0, 0, doc.width, doc.height);

@@ -12,6 +12,7 @@ import { md5Of } from "@/lib/content/md5";
 import { renderDoc, type RenderAssets } from "@/lib/design/render";
 import { docPaths, type Brand, type DesignDoc } from "@/lib/design/types";
 import { canMakeVideo, makeVideos } from "@/lib/design/video";
+import { isMoving } from "@/lib/design/motion";
 import type { WeatherNow } from "@/lib/design/widgets";
 import { createClient } from "@/lib/supabase/client";
 import { saveDesign, type RenderedPart } from "../actions";
@@ -37,9 +38,14 @@ export interface PublishResult {
 async function assetsFor(doc: DesignDoc, ctx: PublishContext): Promise<RenderAssets> {
   await loadDesignFonts();
   const needed: Record<string, string> = {};
-  for (const p of [...docPaths(doc), ...(ctx.brand.logoPath ? [ctx.brand.logoPath] : [])]) if (ctx.urls[p]) needed[p] = ctx.urls[p];
+  const clip = doc.photo?.video ? doc.photo.path : null;
+  for (const p of [...docPaths(doc), ...(ctx.brand.logoPath ? [ctx.brand.logoPath] : [])]) if (ctx.urls[p] && p !== clip) needed[p] = ctx.urls[p];
   const pics = await loadPictures(needed);
   return { images: pics, brand: ctx.brand, noise: grainTile(), live: { now: new Date(), timeZone: ctx.timeZone, weather: ctx.weather, forPanel: true } };
+}
+
+function clipUrl(doc: DesignDoc, ctx: PublishContext): string | undefined {
+  return doc.photo?.video ? ctx.urls[doc.photo.path] : undefined;
 }
 
 function toJpeg(canvas: HTMLCanvasElement): Promise<Blob> {
@@ -76,12 +82,12 @@ export async function publishDesign(
         return { path, md5: await md5Of(blob) };
       };
 
-      video = doc.motion ? await canMakeVideo(screens.map((s) => s.width), H) : false;
-      if (doc.motion && !video) {
+      video = isMoving(doc) ? await canMakeVideo(screens.map((s) => s.width), H) : false;
+      if (isMoving(doc) && !video) {
         stillNote = "This browser can't make video, so it saved as a still picture. Open the design in Chrome, Edge or Safari and save again to keep the movement.";
       }
-      if (doc.motion && video) {
-        const clips = await makeVideos(doc, assets, screens, (p) => onStatus(`Making the moving version… ${Math.round(p * 100)}%`));
+      if (isMoving(doc) && video) {
+        const clips = await makeVideos(doc, assets, screens, (p) => onStatus(`Making the moving version… ${Math.round(p * 100)}%`), clipUrl(doc, ctx));
         for (const [i, clip] of clips.entries()) {
           onStatus(screens.length > 1 ? `Saving screen ${i + 1} of ${screens.length}…` : "Saving to your library…");
           const { path, md5 } = await upload(clip.blob, "mp4");
@@ -127,8 +133,8 @@ export async function downloadDesign(doc: DesignDoc, fileName: string, ctx: Publ
   assets.live = { ...assets.live!, forPanel: false };
   let blob: Blob;
   let ext: string;
-  if (doc.motion && (await canMakeVideo([doc.width], doc.height))) {
-    const [clip] = await makeVideos(doc, assets, [{ width: doc.width }], (p) => onStatus(`Making the video… ${Math.round(p * 100)}%`));
+  if (isMoving(doc) && (await canMakeVideo([doc.width], doc.height))) {
+    const [clip] = await makeVideos(doc, assets, [{ width: doc.width }], (p) => onStatus(`Making the video… ${Math.round(p * 100)}%`), clipUrl(doc, ctx));
     blob = clip.blob;
     ext = "mp4";
   } else {

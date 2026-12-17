@@ -22,6 +22,32 @@ export function isFontKey(v: unknown): v is FontKey {
   return typeof v === "string" && v in FONTS;
 }
 
+/** A font the church uploaded: "c:" and its id. */
+export type CustomFontKey = `c:${string}`;
+export type AnyFontKey = FontKey | CustomFontKey;
+
+export function isCustomFontKey(v: unknown): v is CustomFontKey {
+  return typeof v === "string" && /^c:[0-9a-f-]{36}$/i.test(v);
+}
+
+/** The CSS family a custom font is loaded under (see components/design/assets). */
+export function customFamily(key: CustomFontKey): string {
+  return `Vistrel Custom ${key.slice(2, 10)}`;
+}
+
+const customLabels = new Map<string, string>();
+/** Remembers an uploaded font's name for menus. */
+export function registerCustomFont(key: CustomFontKey, label: string) {
+  customLabels.set(key, label);
+}
+
+/** Label, CSS family and italic support for any font key; unknown keys fall back to Inter. */
+export function fontInfo(key: string): { label: string; family: string; italic: boolean } {
+  if (key in FONTS) return FONTS[key as FontKey];
+  if (isCustomFontKey(key)) return { label: customLabels.get(key) ?? "Your font", family: customFamily(key), italic: false };
+  return FONTS.inter;
+}
+
 export interface Stop {
   at: number; // 0..1
   color: string; // any CSS color, rgba allowed
@@ -53,7 +79,8 @@ interface LayerBase {
 export interface TextLayer extends LayerBase {
   kind: "text";
   text: string;
-  font: FontKey;
+  /** a built-in font, or one the church uploaded ("c:<id>") */
+  font: AnyFontKey;
   weight: number;
   italic?: boolean;
   /** font size in px */
@@ -97,11 +124,26 @@ export interface ArrowLayer extends LayerBase {
 
 export type ImageSource = { type: "logo" } | { type: "media"; path: string };
 
+/** Crop, flip and colour for a picture. Every field is optional. */
+export interface PictureAdjust {
+  /** 1 (as placed) to 4 */
+  zoom?: number;
+  /** which part stays in view when cropped, 0..1 across and down (0.5 = middle) */
+  fx?: number;
+  fy?: number;
+  flip?: boolean;
+  /** black and white */
+  mono?: boolean;
+  /** a colour wash over the picture; amount 0..1 */
+  tint?: { color: string; amount: number };
+}
+
 export interface ImageLayer extends LayerBase {
   kind: "image";
   src: ImageSource;
   fit: "contain" | "cover";
   radius?: number;
+  adjust?: PictureAdjust;
   /** Shown when there is no logo yet: the brand's initials in a ring. */
   monogramColor?: string;
 }
@@ -183,7 +225,8 @@ export interface DesignDoc {
   height: number;
   background: Paint;
   /** A picture from the library under everything, darkened so words read. */
-  photo?: { path: string; dim: number; credit?: string };
+  /** The picture (or looping video clip, when `video` is set) behind everything. */
+  photo?: { path: string; dim: number; credit?: string; adjust?: PictureAdjust; video?: { seconds: number; poster?: string } };
   /** Gentle movement: the design saves as a looping video instead of a picture. */
   motion?: Motion;
   /** Fine film grain: keeps big gradients from banding on LED panels. */
@@ -246,6 +289,7 @@ export function initials(name: string): string {
 export function docPaths(doc: DesignDoc): string[] {
   const out: string[] = [];
   if (doc.photo) out.push(doc.photo.path);
+  if (doc.photo?.video?.poster) out.push(doc.photo.video.poster);
   for (const l of doc.layers) if (l.kind === "image" && l.src.type === "media") out.push(l.src.path);
   return out;
 }

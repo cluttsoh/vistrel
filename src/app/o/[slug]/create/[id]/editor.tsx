@@ -3,22 +3,26 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type PointerEvent as RPointerEvent, type ReactNode } from "react";
-import { grainTile, useFontsReady, usePictures } from "@/components/design/assets";
+import { grainTile, useCustomFonts, useFontsReady, usePictures } from "@/components/design/assets";
 import { Button, Notice } from "@/components/ui";
 import { darken, lighten, mix } from "@/lib/design/color";
 import { layerBox, renderDoc, type Box } from "@/lib/design/render";
+import { align, distribute, snapMove, snapTargets, union, type AlignHow, type Guide } from "@/lib/design/arrange";
 import { placeBox, SCENERY, SCENERY_GROUPS, sceneryItem, type SceneryGroup } from "@/lib/design/scenery";
 import { makeWidget, platePresets } from "@/lib/design/widget-presets";
 import { weatherKey, wallToInstant, type WeatherNow } from "@/lib/design/widgets";
 import {
   FONT_KEYS,
   FONTS,
+  fontInfo,
   newId,
+  type CustomFontKey,
   type ArtLayer,
   type Brand,
   type DesignDoc,
   type Layer,
   type Paint,
+  type PictureAdjust,
   type TextLayer,
   type WidgetKind,
   type WidgetLayer,
@@ -27,8 +31,20 @@ import type { EditorPhoto } from "../photo-actions";
 import { MotionControls } from "./motion-controls";
 import { PhotoPicker, type PhotoTools, type PickedPicture } from "./photo-picker";
 import { downloadDesign, publishDesign } from "./publish-design";
+import { isMoving } from "@/lib/design/motion";
+import { makePoster } from "./video-background";
+import { createClient } from "@/lib/supabase/client";
+import { FontPicker, type FontUpload } from "./font-picker";
+import type { CustomFont } from "../font-actions";
 import { SetDialog, type SetSibling } from "./set-dialog";
 import type { SetTarget } from "@/lib/design/resize";
+
+export interface LibraryVideo {
+  path: string;
+  title: string;
+  seconds: number;
+  url: string;
+}
 
 export interface LibraryPicture {
   path: string;
@@ -57,6 +73,10 @@ interface Props {
   sizes: SetTarget[];
   /** the other sizes of this design's set */
   siblings: SetSibling[];
+  /** fonts the church uploaded */
+  fonts: CustomFont[];
+  /** video clips in the library, for a moving background */
+  videos: LibraryVideo[];
 }
 
 type Handle = "se" | "e" | "s";
@@ -64,6 +84,9 @@ type Handle = "se" | "e" | "s";
 interface Gesture {
   id: string;
   mode: "move" | Handle;
+  /** everything being dragged (the selection), as it was at the start */
+  group: Layer[];
+  groupBox: Box;
   startX: number;
   startY: number;
   orig: Layer;
@@ -264,17 +287,30 @@ function arrowLabel(d: number) {
 
 const ARROW_GLYPH: Record<number, string> = { 315: "↖", 0: "↑", 45: "↗", 270: "←", 90: "→", 225: "↙", 180: "↓", 135: "↘" };
 
-export function Editor({ slug, orgId, timeZone, brand, initialDoc, initialName, designId: initialId, templateId, canSave, canOverwrite, pictures, urls: pageUrls, photos, photoTools, sizes, siblings }: Props) {
+export function Editor({ slug, orgId, timeZone, brand, initialDoc, initialName, designId: initialId, templateId, canSave, canOverwrite, pictures, urls: pageUrls, photos, photoTools, sizes, siblings, fonts, videos }: Props) {
   const router = useRouter();
-  const fontsReady = useFontsReady();
+  const builtInFonts = useFontsReady();
+  const [myFonts, setMyFonts] = useState(fonts);
+  const customFontsReady = useCustomFonts(myFonts);
+  const fontsReady = builtInFonts && customFontsReady;
+  const fontUpload: FontUpload = useMemo(
+    () => ({ slug, orgId, canUpload: canSave, onAdded: (f) => setMyFonts((all) => (all.some((x) => x.key === f.key) ? all : [...all, f])) }),
+    [slug, orgId, canSave],
+  );
   // Pictures brought in while editing (free photos, AI) join the page's signed URLs.
   const [extraUrls, setExtraUrls] = useState<Record<string, string>>({});
   const urls = useMemo(() => ({ ...pageUrls, ...extraUrls }), [pageUrls, extraUrls]);
-  const images = usePictures(urls);
+  // Video clips play in a <video>, not as pictures.
+  const videoPaths = useMemo(() => new Set(videos.map((v) => v.path)), [videos]);
+  const pictureUrls = useMemo(() => Object.fromEntries(Object.entries(urls).filter(([p]) => !videoPaths.has(p) && !p.endsWith(".mp4"))), [urls, videoPaths]);
+  const pictures_ = usePictures(pictureUrls);
 
   const [hist, dispatch] = useReducer(historyReducer, { doc: initialDoc, past: [], future: [], merge: null });
   const { doc, past, future } = hist;
-  const [selected, setSelected] = useState<string | null>(null);
+  // The selection: one item, or several with Shift. The last one picked is shown in the inspector.
+  const [sel, setSel] = useState<string[]>([]);
+  const selected = sel[sel.length - 1] ?? null;
+  const setSelected = useCallback((id: string | null) => setSel(id ? [id] : []), []);
   const [name, setName] = useState(initialName);
   const [designId, setDesignId] = useState(initialId);
   const [savedDoc, setSavedDoc] = useState<DesignDoc | null>(initialId ? initialDoc : null);
@@ -282,7 +318,7 @@ export function Editor({ slug, orgId, timeZone, brand, initialDoc, initialName, 
   const [status, setStatus] = useState<{ tone: "info" | "error" | "warn"; text: string; link?: boolean } | null>(null);
   const [saving, setSaving] = useState(false);
   const [picker, setPicker] = useState<null | "layer" | "background">(null);
-  const [guides, setGuides] = useState<{ v: boolean; h: boolean }>({ v: false, h: false });
+  const [guides, setGuides] = useState<Guide[]>([]);
 
   const W = doc.width;
   const H = doc.height;
@@ -339,7 +375,41 @@ export function Editor({ slug, orgId, timeZone, brand, initialDoc, initialName, 
   // ---- movement preview --------------------------------------------------
   const [playing, setPlaying] = useState(true);
   const [motionT, setMotionT] = useState(0);
-  const moving = !!doc.motion && playing;
+  const moving = isMoving(doc) && playing;
+
+  // A video background plays in a hidden <video>; its current frame is drawn like a picture.
+  const clipPath = doc.photo?.video ? doc.photo.path : null;
+  const clipUrl = clipPath ? urls[clipPath] ?? videos.find((v) => v.path === clipPath)?.url : undefined;
+  const [clipEl, setClipEl] = useState<HTMLVideoElement | null>(null);
+  useEffect(() => {
+    if (!clipUrl) return;
+    const v = document.createElement("video");
+    v.crossOrigin = "anonymous";
+    v.muted = true;
+    v.loop = true;
+    v.playsInline = true;
+    v.preload = "auto";
+    v.src = clipUrl;
+    const ready = () => setClipEl(v);
+    v.addEventListener("loadeddata", ready, { once: true });
+    v.load();
+    return () => {
+      v.removeEventListener("loadeddata", ready);
+      v.pause();
+      v.removeAttribute("src");
+      v.load();
+      setClipEl(null);
+    };
+  }, [clipUrl]);
+  useEffect(() => {
+    if (!clipEl) return;
+    if (playing) void clipEl.play().catch(() => null);
+    else clipEl.pause();
+  }, [clipEl, playing]);
+  const images = useMemo(() => {
+    if (!clipEl || !clipPath) return pictures_;
+    return new Map(pictures_).set(clipPath, clipEl as unknown as HTMLImageElement);
+  }, [pictures_, clipEl, clipPath]);
   useEffect(() => {
     if (!moving) return;
     let raf = 0;
@@ -384,7 +454,7 @@ export function Editor({ slug, orgId, timeZone, brand, initialDoc, initialName, 
     c.height = Math.round(dispH * dpr);
     const ctx = c.getContext("2d");
     if (!ctx) return;
-    renderDoc(ctx, doc, { images, brand, noise: grainTile(), live: { now, timeZone, weather } }, { scale: scale * dpr, t: doc.motion ? motionT : 0 });
+    renderDoc(ctx, doc, { images, brand, noise: grainTile(), live: { now, timeZone, weather } }, { scale: scale * dpr, t: isMoving(doc) ? motionT : 0 });
   }, [doc, images, brand, fontsReady, dispW, dispH, scale, now, timeZone, weather, motionT]);
 
   const boxOf = useCallback(
@@ -424,10 +494,31 @@ export function Editor({ slug, orgId, timeZone, brand, initialDoc, initialName, 
         }
       }
     }
-    setSelected(target?.id ?? null);
+    // Shift-click adds to (or takes from) the selection.
+    let ids = target ? [target.id] : [];
+    if (e.shiftKey && !handle && target) {
+      ids = sel.includes(target.id) ? sel.filter((x) => x !== target!.id) : [...sel, target.id];
+      setSel(ids);
+      if (!ids.includes(target.id)) return;
+    } else if (target && sel.includes(target.id) && !handle) {
+      ids = [...sel.filter((x) => x !== target!.id), target.id]; // drag the whole selection
+      setSel(ids);
+    } else setSelected(target?.id ?? null);
     if (!target || target.locked) return;
+    const group = handle ? [target] : doc.layers.filter((l) => ids.includes(l.id) && !l.locked);
     overlay.current?.setPointerCapture(e.pointerId);
-    gesture.current = { id: target.id, mode: handle ?? "move", startX: pt.x, startY: pt.y, orig: target, box: boxOf(target), before: doc, moved: false };
+    gesture.current = {
+      id: target.id,
+      mode: handle ?? "move",
+      group,
+      groupBox: union(group.map(boxOf)),
+      startX: pt.x,
+      startY: pt.y,
+      orig: target,
+      box: boxOf(target),
+      before: doc,
+      moved: false,
+    };
     e.preventDefault();
   };
 
@@ -442,17 +533,24 @@ export function Editor({ slug, orgId, timeZone, brand, initialDoc, initialName, 
     const o = g.orig;
     let patch: Partial<Layer>;
     if (g.mode === "move") {
-      let x = o.x + dx;
-      let y = o.y + dy;
-      const thr = 8 / scale;
-      const cx = x + g.box.w / 2;
-      const cy = y + g.box.h / 2;
-      const v = Math.abs(cx - W / 2) < thr;
-      const h = Math.abs(cy - H / 2) < thr;
-      if (v) x = W / 2 - g.box.w / 2;
-      if (h) y = H / 2 - g.box.h / 2;
-      setGuides({ v, h });
-      patch = { x, y };
+      // Snap to the canvas, screen seams and other items (hold Alt to place freely).
+      let sdx = dx;
+      let sdy = dy;
+      if (!e.altKey) {
+        const moving = new Set(g.group.map((l) => l.id));
+        const others = doc.layers.filter((l) => !moving.has(l.id) && !l.hidden && !isBackdrop(l, W, H)).map(boxOf);
+        const seams = (doc.screens ?? []).slice(0, -1).map((_, i) => doc.screens!.slice(0, i + 1).reduce((t, x) => t + x.width, 0));
+        const snap = snapMove({ ...g.groupBox, x: g.groupBox.x + dx, y: g.groupBox.y + dy }, snapTargets(W, H, others, seams), 7 / scale);
+        sdx += snap.dx;
+        sdy += snap.dy;
+        setGuides(snap.guides);
+      } else setGuides([]);
+      const origs = new Map(g.group.map((l) => [l.id, l]));
+      dispatch({
+        type: "live",
+        next: (d) => ({ ...d, layers: d.layers.map((l) => (origs.has(l.id) ? ({ ...l, x: origs.get(l.id)!.x + sdx, y: origs.get(l.id)!.y + sdy } as Layer) : l)) }),
+      });
+      return;
     } else if (g.mode === "se") {
       const f = Math.max(0.05, (pt.x - g.box.x) / Math.max(1, g.box.w));
       patch = o.kind === "text" ? { w: o.w * f, size: o.size * f } : { w: o.w * f, h: o.h * f };
@@ -467,7 +565,7 @@ export function Editor({ slug, orgId, timeZone, brand, initialDoc, initialName, 
   const onPointerUp = () => {
     const g = gesture.current;
     gesture.current = null;
-    setGuides({ v: false, h: false });
+    setGuides([]);
     if (g?.moved) dispatch({ type: "gesture", before: g.before });
   };
 
@@ -477,7 +575,7 @@ export function Editor({ slug, orgId, timeZone, brand, initialDoc, initialName, 
       commit((d) => ({ ...d, layers: [...d.layers, l] }));
       setSelected(l.id);
     },
-    [commit],
+    [commit, setSelected],
   );
 
   const removeLayer = useCallback(
@@ -485,7 +583,7 @@ export function Editor({ slug, orgId, timeZone, brand, initialDoc, initialName, 
       commit((d) => ({ ...d, layers: d.layers.filter((l) => l.id !== id) }));
       setSelected(null);
     },
-    [commit],
+    [commit, setSelected],
   );
 
   const duplicateLayer = useCallback(
@@ -501,7 +599,7 @@ export function Editor({ slug, orgId, timeZone, brand, initialDoc, initialName, 
       });
       setSelected(copy.id);
     },
-    [commit, doc.layers, k],
+    [commit, doc.layers, k, setSelected],
   );
 
   const moveLayer = (id: string, delta: number) => {
@@ -514,6 +612,21 @@ export function Editor({ slug, orgId, timeZone, brand, initialDoc, initialName, 
       layers.splice(j, 0, l);
       return { ...d, layers };
     });
+  };
+
+  // ---- line up and space out ------------------------------------------
+  const arrange = (how: AlignHow) => {
+    const items = doc.layers.filter((l) => sel.includes(l.id) && !l.locked);
+    if (!items.length) return;
+    const moves = align(items.map(boxOf), how, { w: W, h: H });
+    const by = new Map(items.map((l, i) => [l.id, moves[i]]));
+    commit((d) => ({ ...d, layers: d.layers.map((l) => (by.has(l.id) ? ({ ...l, x: l.x + by.get(l.id)!.dx, y: l.y + by.get(l.id)!.dy } as Layer) : l)) }));
+  };
+  const spread = (axis: "x" | "y") => {
+    const items = doc.layers.filter((l) => sel.includes(l.id) && !l.locked);
+    const moves = distribute(items.map(boxOf), axis);
+    const by = new Map(items.map((l, i) => [l.id, moves[i]]));
+    commit((d) => ({ ...d, layers: d.layers.map((l) => (by.has(l.id) ? ({ ...l, x: l.x + by.get(l.id)!.dx, y: l.y + by.get(l.id)!.dy } as Layer) : l)) }));
   };
 
   const centred = (w: number, h: number) => ({ x: W / 2 - w / 2, y: H / 2 - h / 2, w, h });
@@ -577,27 +690,33 @@ export function Editor({ slug, orgId, timeZone, brand, initialDoc, initialName, 
         redo();
         return;
       }
+      if (mod && e.key.toLowerCase() === "a") {
+        e.preventDefault();
+        setSel(doc.layers.filter((l) => !l.hidden && !l.locked).map((l) => l.id));
+        return;
+      }
       if (!selected) return;
       if (mod && e.key.toLowerCase() === "d") {
         e.preventDefault();
         duplicateLayer(selected);
       } else if (e.key === "Delete" || e.key === "Backspace") {
         e.preventDefault();
-        removeLayer(selected);
+        if (sel.length > 1) {
+          commit((d) => ({ ...d, layers: d.layers.filter((l) => !sel.includes(l.id) || l.locked) }));
+          setSel([]);
+        } else removeLayer(selected);
       } else if (e.key === "Escape") {
         setSelected(null);
       } else if (e.key.startsWith("Arrow")) {
         e.preventDefault();
         const step = (e.shiftKey ? 20 : 2) * k;
-        const l = doc.layers.find((x) => x.id === selected);
-        if (!l || l.locked) return;
         const d = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[e.key] ?? [0, 0];
-        updateLayer(selected, { x: l.x + d[0], y: l.y + d[1] }, "nudge");
+        commit((doc) => ({ ...doc, layers: doc.layers.map((l) => (sel.includes(l.id) && !l.locked ? ({ ...l, x: l.x + d[0], y: l.y + d[1] } as Layer) : l)) }), `nudge:${sel.join(",")}`);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [selected, doc.layers, k, undo, redo, duplicateLayer, removeLayer, updateLayer]);
+  }, [selected, sel, doc.layers, k, undo, redo, duplicateLayer, removeLayer, commit, setSelected]);
 
   useEffect(() => {
     if (!dirty) return;
@@ -610,6 +729,26 @@ export function Editor({ slug, orgId, timeZone, brand, initialDoc, initialName, 
 
   // ---- saving ------------------------------------------------------------
   const publishCtx = { slug, orgId, brand, timeZone, urls, weather };
+
+  /** A library clip as the background: saves its opening frame as a picture for previews, then uses it. */
+  async function takeClip(p: PickedPicture) {
+    const url = p.url ?? urls[p.path];
+    if (!url) return;
+    setStatus({ tone: "info", text: "Getting your video ready…" });
+    try {
+      const { blob, seconds } = await makePoster(url);
+      const poster = `${orgId}/assets/${crypto.randomUUID()}.jpg`;
+      const { error } = await createClient().storage.from("media").upload(poster, blob, { contentType: "image/jpeg", upsert: false, cacheControl: "31536000" });
+      if (error) throw new Error("The video couldn't be added. Please try again.");
+      setExtraUrls((u) => ({ ...u, [poster]: URL.createObjectURL(blob) }));
+      const length = seconds || p.video?.seconds || 10;
+      commit((d) => ({ ...d, photo: { path: p.path, dim: d.photo?.dim ?? 0.35, video: { seconds: length, poster } } }));
+      setPlaying(true);
+      setStatus(null);
+    } catch (err) {
+      setStatus({ tone: "error", text: (err as Error).message || "That video couldn't be used." });
+    }
+  }
 
   async function save(asCopy: boolean) {
     setSaving(true);
@@ -684,7 +823,7 @@ export function Editor({ slug, orgId, timeZone, brand, initialDoc, initialName, 
         <div className="ml-auto flex items-center gap-2">
           <Button variant="ghost" onClick={undo} disabled={!past.length} aria-label="Undo" title="Undo (Ctrl+Z)">Undo</Button>
           <Button variant="ghost" onClick={redo} disabled={!future.length} aria-label="Redo" title="Redo (Ctrl+Shift+Z)">Redo</Button>
-          <Button variant="ghost" onClick={download} disabled={saving} title={doc.motion ? "Download as an MP4 video" : "Download as a JPEG picture"}>Download</Button>
+          <Button variant="ghost" onClick={download} disabled={saving} title={isMoving(doc) ? "Download as an MP4 video" : "Download as a JPEG picture"}>Download</Button>
           <Button variant="secondary" onClick={() => setSetOpen(true)} disabled={saving} title="Make this design for your other screens and for social media">
             {siblings.length ? `Set of ${siblings.length + 1}` : "Other sizes"}
           </Button>
@@ -748,9 +887,9 @@ export function Editor({ slug, orgId, timeZone, brand, initialDoc, initialName, 
               {[...doc.layers].reverse().map((l) => (
                 <li key={l.id} className="flex items-center gap-1">
                   <button
-                    onClick={() => setSelected(l.id)}
+                    onClick={(e) => (e.shiftKey ? setSel((s) => (s.includes(l.id) ? s.filter((x) => x !== l.id) : [...s, l.id])) : setSelected(l.id))}
                     className={`min-h-9 min-w-0 flex-1 truncate rounded-md px-2 text-left text-xs ${
-                      l.id === selected ? "bg-cloud/20 text-snow" : "text-silver hover:bg-midnight-3"
+                      sel.includes(l.id) ? "bg-cloud/20 text-snow" : "text-silver hover:bg-midnight-3"
                     } ${l.hidden ? "opacity-50" : ""}`}
                   >
                     {layerName(l)}
@@ -798,8 +937,20 @@ export function Editor({ slug, orgId, timeZone, brand, initialDoc, initialName, 
               onPointerCancel={onPointerUp}
               onDoubleClick={() => layer?.kind === "text" && document.getElementById("text-content")?.focus()}
             >
-              {guides.v && <div className="pointer-events-none absolute inset-y-0 left-1/2 border-l border-magenta" />}
-              {guides.h && <div className="pointer-events-none absolute inset-x-0 top-1/2 border-t border-magenta" />}
+              {guides.map((g, i) =>
+                g.axis === "x" ? (
+                  <div key={i} className="pointer-events-none absolute inset-y-0 border-l border-magenta" style={{ left: g.at * scale }} />
+                ) : (
+                  <div key={i} className="pointer-events-none absolute inset-x-0 border-t border-magenta" style={{ top: g.at * scale }} />
+                ),
+              )}
+              {sel.length > 1 &&
+                doc.layers
+                  .filter((l) => sel.includes(l.id) && l.id !== selected)
+                  .map((l) => {
+                    const b = boxOf(l);
+                    return <div key={l.id} className="pointer-events-none absolute border-2 border-dashed border-cyan/80" style={{ left: b.x * scale - 2, top: b.y * scale - 2, width: b.w * scale + 4, height: b.h * scale + 4 }} />;
+                  })}
               {selBox && layer && (
                 <div
                   className={`absolute border-2 ${layer.locked ? "border-dashed border-amber-300" : "border-cyan"}`}
@@ -824,6 +975,7 @@ export function Editor({ slug, orgId, timeZone, brand, initialDoc, initialName, 
 
         {/* Inspector */}
         <aside className="order-3 min-w-0 space-y-4">
+          {layer && <ArrangePanel count={sel.length} onAlign={arrange} onDistribute={spread} />}
           {layer ? (
             <LayerInspector
               key={layer.id}
@@ -839,6 +991,8 @@ export function Editor({ slug, orgId, timeZone, brand, initialDoc, initialName, 
               timeZone={timeZone}
               now={now}
               size={{ W, H }}
+              customFonts={myFonts}
+              fontUpload={fontUpload}
             />
           ) : (
             <Panel title="Background">
@@ -849,15 +1003,17 @@ export function Editor({ slug, orgId, timeZone, brand, initialDoc, initialName, 
                 {doc.photo ? (
                   <>
                     <Range label="Darken" min={0} max={0.9} step={0.05} value={doc.photo.dim} onChange={(v) => commit((d) => ({ ...d, photo: d.photo ? { ...d.photo, dim: v } : d.photo }), "dim")} format={(v) => `${Math.round(v * 100)}%`} />
+                    <PictureControls value={doc.photo.adjust} swatches={swatches} onChange={(adjust, key) => commit((d) => ({ ...d, photo: d.photo ? { ...d.photo, adjust } : d.photo }), key)} />
                     {doc.photo.credit && <p className="mt-1 text-[11px] text-muted">{doc.photo.credit}</p>}
+                    {doc.photo.video && <p className="mt-1 text-[11px] text-muted">A video clip, playing on a loop. The design saves as a video.</p>}
                     <div className="mt-2 flex gap-3">
-                      <button className="min-h-9 text-xs text-cloud hover:underline" onClick={() => setPicker("background")}>Change photo</button>
-                      <button className="min-h-9 text-xs text-red-300 hover:underline" onClick={() => commit((d) => ({ ...d, photo: undefined }))}>Remove photo</button>
+                      <button className="min-h-9 text-xs text-cloud hover:underline" onClick={() => setPicker("background")}>{doc.photo.video ? "Change background" : "Change photo"}</button>
+                      <button className="min-h-9 text-xs text-red-300 hover:underline" onClick={() => commit((d) => ({ ...d, photo: undefined }))}>{doc.photo.video ? "Remove video" : "Remove photo"}</button>
                     </div>
                   </>
                 ) : (
                   <button className="min-h-9 text-xs text-cloud hover:underline" onClick={() => setPicker("background")}>
-                    {photoTools.stock || photoTools.ai ? "Choose a photo: yours, free photos or AI" : "Choose a photo from your library"}
+                    {photoTools.stock || photoTools.ai ? `Choose a photo: yours, free photos or AI${videos.length ? ", or a video clip" : ""}` : `Choose a photo${videos.length ? " or video clip" : ""} from your library`}
                   </button>
                 )}
               </div>
@@ -926,9 +1082,15 @@ export function Editor({ slug, orgId, timeZone, brand, initialDoc, initialName, 
           urls={urls}
           photos={photos}
           tools={photoTools}
+          videos={picker === "background" ? videos : undefined}
           onClose={() => setPicker(null)}
           onPick={(p: PickedPicture) => {
             if (p.url) setExtraUrls((u) => ({ ...u, [p.path]: p.url! }));
+            if (picker === "background" && p.video) {
+              setPicker(null);
+              void takeClip(p);
+              return;
+            }
             if (picker === "background") commit((d) => ({ ...d, photo: { path: p.path, dim: d.photo?.dim ?? 0.45, ...(p.credit ? { credit: p.credit } : {}) } }));
             else if (layer && layer.kind === "image" && layer.src.type === "media") updateLayer(layer.id, { src: { type: "media", path: p.path }, name: p.title });
             else add.picture(p);
@@ -938,6 +1100,46 @@ export function Editor({ slug, orgId, timeZone, brand, initialDoc, initialName, 
       )}
     </div>
   );
+}
+
+const ALIGN_BUTTONS: { how: AlignHow; label: string; title: string }[] = [
+  { how: "left", label: "⇤", title: "Line up left edges" },
+  { how: "center", label: "↔", title: "Line up centres across" },
+  { how: "right", label: "⇥", title: "Line up right edges" },
+  { how: "top", label: "⤒", title: "Line up tops" },
+  { how: "middle", label: "↕", title: "Line up middles" },
+  { how: "bottom", label: "⤓", title: "Line up bottoms" },
+];
+
+/** Line up and space out: with one item it lines up with the canvas, with several with each other. */
+function ArrangePanel({ count, onAlign, onDistribute }: { count: number; onAlign: (h: AlignHow) => void; onDistribute: (a: "x" | "y") => void }) {
+  return (
+    <section className="rounded-2xl border border-line bg-midnight-2 p-4">
+      <div className="mb-2 flex items-baseline justify-between gap-2">
+        <h2 className="text-sm font-semibold text-silver">{count > 1 ? `${count} items selected` : "Line up"}</h2>
+        <span className="text-[11px] text-muted">{count > 1 ? "with each other" : "with the page"}</span>
+      </div>
+      <div className="grid grid-cols-6 gap-1">
+        {ALIGN_BUTTONS.map((b) => (
+          <button key={b.how} onClick={() => onAlign(b.how)} title={b.title} aria-label={b.title} className="min-h-9 rounded-md border border-line text-base text-silver hover:border-cloud hover:text-snow">
+            {b.label}
+          </button>
+        ))}
+      </div>
+      {count > 2 && (
+        <div className="mt-2 grid grid-cols-2 gap-1">
+          <button onClick={() => onDistribute("x")} className="min-h-9 rounded-md border border-line text-xs text-silver hover:border-cloud">Even gaps across</button>
+          <button onClick={() => onDistribute("y")} className="min-h-9 rounded-md border border-line text-xs text-silver hover:border-cloud">Even gaps down</button>
+        </div>
+      )}
+      <p className="mt-2 text-[11px] text-muted">Shift-click to select more. Items snap to edges and centres as you drag; hold Alt to place freely.</p>
+    </section>
+  );
+}
+
+/** Scenery and glows that fill the picture: not useful to snap to. */
+function isBackdrop(l: Layer, W: number, H: number): boolean {
+  return (l.kind === "art" || l.kind === "glow") && (l.w >= W * 0.85 || l.h >= H * 0.85);
 }
 
 function layerName(l: Layer): string {
@@ -995,6 +1197,46 @@ function toHex(c: string): string {
   if (!m) return "#ffffff";
   const [r, g, b] = m[1].split(",").map((s) => Number(s.trim()));
   return "#" + [r, g, b].map((v) => Math.round(v || 0).toString(16).padStart(2, "0")).join("");
+}
+
+/** Crop (zoom and which part shows), mirror, black and white, and a colour wash. */
+function PictureControls({ value, swatches, onChange }: { value?: PictureAdjust; swatches: string[]; onChange: (a: PictureAdjust | undefined, mergeKey?: string) => void }) {
+  const a = value ?? {};
+  const set = (patch: Partial<PictureAdjust>, key?: string) => {
+    const next: PictureAdjust = { ...a, ...patch };
+    for (const k of Object.keys(next) as (keyof PictureAdjust)[]) if (next[k] === undefined) delete next[k];
+    onChange(Object.keys(next).length ? next : undefined, key);
+  };
+  const zoom = a.zoom ?? 1;
+  return (
+    <div className="space-y-3 rounded-lg border border-line p-3">
+      <p className="text-xs font-medium text-silver">Crop and colour</p>
+      <Range label="Zoom in" min={1} max={4} step={0.05} value={zoom} onChange={(v) => set({ zoom: v <= 1.001 ? undefined : v }, "pzoom")} format={(v) => `${Math.round(v * 100)}%`} />
+      <Range label="Show more of: left ↔ right" min={0} max={1} step={0.01} value={a.fx ?? 0.5} onChange={(v) => set({ fx: Math.abs(v - 0.5) < 0.005 ? undefined : v }, "pfx")} format={(v) => (v < 0.45 ? "Left" : v > 0.55 ? "Right" : "Middle")} />
+      <Range label="Show more of: top ↕ bottom" min={0} max={1} step={0.01} value={a.fy ?? 0.5} onChange={(v) => set({ fy: Math.abs(v - 0.5) < 0.005 ? undefined : v }, "pfy")} format={(v) => (v < 0.45 ? "Top" : v > 0.55 ? "Bottom" : "Middle")} />
+      <div className="flex flex-wrap gap-2">
+        <Seg label="Mirror" value={a.flip ? "on" : "off"} onChange={(v) => set({ flip: v === "on" || undefined })} options={[{ value: "off", label: "Off" }, { value: "on", label: "⇋ Flip" }]} />
+        <Seg label="Black and white" value={a.mono ? "on" : "off"} onChange={(v) => set({ mono: v === "on" || undefined })} options={[{ value: "off", label: "Off" }, { value: "on", label: "On" }]} />
+      </div>
+      <Seg
+        label="Colour wash"
+        value={a.tint ? "on" : "off"}
+        onChange={(v) => set({ tint: v === "on" ? { color: swatches[0] ?? "#C98A2E", amount: 0.6 } : undefined })}
+        options={[{ value: "off", label: "Off" }, { value: "on", label: "On" }]}
+      />
+      {a.tint && (
+        <>
+          <ColorField label="Wash colour" value={a.tint.color} swatches={swatches} onChange={(c) => set({ tint: { ...a.tint!, color: c } })} />
+          <Range label="Wash strength" min={0.1} max={1} step={0.05} value={a.tint.amount} onChange={(v) => set({ tint: { ...a.tint!, amount: v } }, "ptint")} format={(v) => `${Math.round(v * 100)}%`} />
+        </>
+      )}
+      {value && (
+        <button type="button" className="min-h-8 text-xs text-cloud hover:underline" onClick={() => onChange(undefined)}>
+          Reset crop and colour
+        </button>
+      )}
+    </div>
+  );
 }
 
 function ColorField({ label, value, swatches, onChange }: { label: string; value: string; swatches: string[]; onChange: (c: string) => void }) {
@@ -1112,15 +1354,17 @@ interface InspectorProps {
   now: Date;
   /** The design's size, for quick placement. */
   size: { W: number; H: number };
+  customFonts: { key: CustomFontKey; label: string }[];
+  fontUpload: FontUpload;
 }
 
-function LayerInspector({ layer: l, brand, swatches, update, onDelete, onDuplicate, onForward, onBack, onPickPicture, timeZone, now, size }: InspectorProps) {
+function LayerInspector({ layer: l, brand, swatches, update, onDelete, onDuplicate, onForward, onBack, onPickPicture, timeZone, now, size, customFonts, fontUpload }: InspectorProps) {
   const widgetTitle = l.kind === "widget" ? { clock: "Clock", countdown: "Countdown", weather: "Weather" }[l.widget] : "";
   const title = { text: "Text", shape: "Shape", glow: "Glow", arrow: "Arrow", image: l.kind === "image" && l.src.type === "logo" ? "Logo" : "Picture", qr: "QR code", art: "Scenery", widget: widgetTitle }[l.kind];
   return (
     <Panel title={title}>
       <div className="space-y-4">
-        {l.kind === "text" && <TextControls l={l} swatches={swatches} update={update} />}
+        {l.kind === "text" && <TextControls l={l} swatches={swatches} update={update} customFonts={customFonts} fontUpload={fontUpload} />}
         {l.kind === "widget" && <WidgetControls l={l} brand={brand} swatches={swatches} update={update} timeZone={timeZone} now={now} />}
 
         {l.kind === "arrow" && (
@@ -1183,6 +1427,7 @@ function LayerInspector({ layer: l, brand, swatches, update, onDelete, onDuplica
                 <button className="min-h-9 text-xs text-cloud hover:underline" onClick={onPickPicture}>Choose another picture</button>
                 <Seg label="Fit" value={l.fit} onChange={(v) => update({ fit: v })} options={[{ value: "cover", label: "Fill the frame" }, { value: "contain", label: "Show it all" }]} />
                 <Range label="Corner roundness" min={0} max={Math.min(l.w, l.h) / 2} step={1} value={l.radius ?? 0} onChange={(v) => update({ radius: v }, "radius")} />
+                <PictureControls value={l.adjust} swatches={swatches} onChange={(adjust, key) => update({ adjust }, key)} />
               </>
             )}
           </>
@@ -1372,8 +1617,8 @@ function WidgetControls({ l, brand, swatches, update, timeZone, now }: { l: Widg
   );
 }
 
-function TextControls({ l, swatches, update }: { l: TextLayer; swatches: string[]; update: InspectorProps["update"] }) {
-  const f = FONTS[l.font];
+function TextControls({ l, swatches, update, customFonts, fontUpload }: { l: TextLayer; swatches: string[]; update: InspectorProps["update"]; customFonts: InspectorProps["customFonts"]; fontUpload: FontUpload }) {
+  const f = fontInfo(l.font);
   return (
     <>
       <label className="block text-xs text-muted">
@@ -1386,18 +1631,7 @@ function TextControls({ l, swatches, update }: { l: TextLayer; swatches: string[
           className="mt-1 w-full rounded-lg border border-line bg-midnight px-2 py-2 text-sm text-snow focus:border-cloud focus:outline-none"
         />
       </label>
-      <label className="block text-xs text-muted">
-        Font
-        <select
-          value={l.font}
-          onChange={(e) => update({ font: e.target.value as TextLayer["font"] })}
-          className="mt-1 min-h-10 w-full rounded-lg border border-line bg-midnight px-2 text-sm text-snow"
-        >
-          {FONT_KEYS.map((key) => (
-            <option key={key} value={key}>{FONTS[key].label}</option>
-          ))}
-        </select>
-      </label>
+      <FontPicker value={l.font} onChange={(font) => update({ font })} custom={customFonts} upload={fontUpload} />
       <Seg
         label="Weight"
         value={l.weight}

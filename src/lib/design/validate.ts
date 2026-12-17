@@ -1,4 +1,5 @@
 import { cleanMotion } from "./motion";
+import { cleanAdjust } from "./picture";
 import type { DesignDoc } from "./types";
 
 const KINDS = new Set(["text", "shape", "glow", "arrow", "image", "qr", "art", "widget"]);
@@ -20,9 +21,28 @@ export function checkDoc(input: unknown, orgId: string, width: number, height: n
     if (!l || typeof l !== "object" || !KINDS.has(l.kind) || typeof l.id !== "string") return { error: "The design has an item we don't recognise." };
     if (![l.x, l.y, l.w, l.h].every((n) => typeof n === "number" && Number.isFinite(n))) return { error: "An item has no position." };
     if (l.kind === "image" && l.src?.type === "media" && !ownPath(l.src.path, orgId)) return { error: "A picture isn't from your library." };
+    if (l.kind === "image") {
+      const adjust = cleanAdjust(l.adjust);
+      if (adjust) l.adjust = adjust;
+      else delete l.adjust;
+    }
   }
   if (doc.photo && !ownPath(doc.photo.path, orgId)) return { error: "The background picture isn't from your library." };
   if (doc.photo?.credit !== undefined) doc.photo.credit = String(doc.photo.credit).slice(0, 160);
+  if (doc.photo?.video !== undefined) {
+    const v = doc.photo.video as { seconds?: unknown; poster?: unknown } | null;
+    const seconds = Number(v?.seconds);
+    if (!v || !Number.isFinite(seconds) || seconds <= 0) delete doc.photo.video;
+    else {
+      if (v.poster !== undefined && !ownPath(v.poster, orgId)) return { error: "The background video's picture isn't from your library." };
+      doc.photo.video = { seconds: Math.min(3600, seconds), ...(typeof v.poster === "string" ? { poster: v.poster } : {}) };
+    }
+  }
+  if (doc.photo) {
+    const adjust = cleanAdjust(doc.photo.adjust);
+    if (adjust) doc.photo.adjust = adjust;
+    else delete doc.photo.adjust;
+  }
   if (doc.series !== undefined) {
     const sr = doc.series as { id?: unknown; label?: unknown; social?: unknown } | null;
     if (!sr || typeof sr.id !== "string" || !/^[0-9a-f-]{36}$/i.test(sr.id)) delete doc.series;

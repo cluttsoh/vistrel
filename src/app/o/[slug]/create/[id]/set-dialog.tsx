@@ -7,6 +7,7 @@ import type { Picture } from "@/components/design/assets";
 import { Button } from "@/components/ui";
 import { resizeDoc, SOCIAL_SIZES, syncFromSource, withLinks, type Measure, type SetTarget } from "@/lib/design/resize";
 import type { Brand, DesignDoc } from "@/lib/design/types";
+import { isMoving } from "@/lib/design/motion";
 import { publishDesign, type PublishContext } from "./publish-design";
 
 export interface SetSibling {
@@ -226,7 +227,7 @@ export function SetDialog({
               ) : (
                 <p className="mt-4 text-xs text-muted">Making sizes needs a contributor role or higher.</p>
               )}
-              <p className="mt-2 text-xs text-muted">This saves the design you&apos;re on first. New screen sizes go to your library{doc.motion ? " as looping videos" : ""}; contributors&apos; graphics wait for approval as usual.</p>
+              <p className="mt-2 text-xs text-muted">This saves the design you&apos;re on first. New screen sizes go to your library{isMoving(doc) ? " as looping videos" : ""}; contributors&apos; graphics wait for approval as usual.</p>
             </section>
           </div>
         )}

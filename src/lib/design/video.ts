@@ -4,8 +4,8 @@
  * to H.264 with WebCodecs (via mediabunny), which NovaStar players play as a
  * normal video. Browsers without H.264 encoding get `null` from canMakeVideo.
  */
-import { BufferTarget, CanvasSource, Mp4OutputFormat, Output, canEncodeVideo } from "mediabunny";
-import { frameCount, MOTION_FPS } from "./motion";
+import { ALL_FORMATS, BufferTarget, CanvasSink, CanvasSource, Input, Mp4OutputFormat, Output, UrlSource, canEncodeVideo } from "mediabunny";
+import { isMoving, loopSeconds, MOTION_FPS } from "./motion";
 import { renderDoc, type RenderAssets } from "./render";
 import type { DesignDoc } from "./types";
 
@@ -36,6 +36,26 @@ export async function canMakeVideo(widths: number[], height: number): Promise<bo
 }
 
 /**
+ * Opens a background clip and gives its frames for each saved frame in turn.
+ * The clip repeats if the loop is longer than it is.
+ */
+async function openClip(url: string | undefined, frames: number) {
+  if (!url) throw new Error("The background video couldn't be opened. Reload the page and try again.");
+  const input = new Input({ source: new UrlSource(url), formats: ALL_FORMATS });
+  try {
+    const track = await input.getPrimaryVideoTrack();
+    if (!track || !(await track.canDecode())) throw new Error("This browser can't read that video. Try Chrome or Edge, or pick another clip.");
+    const length = Math.max(0.1, await track.computeDuration());
+    const times = Array.from({ length: frames }, (_, i) => (i / MOTION_FPS) % length);
+    const sink = new CanvasSink(track, { poolSize: 2 });
+    return { input, frames: sink.canvasesAtTimestamps(times) };
+  } catch (err) {
+    input.dispose();
+    throw err;
+  }
+}
+
+/**
  * Draws every frame of one loop at full size and encodes each screen's slice.
  * `onProgress` gets 0..1.
  */
@@ -44,11 +64,14 @@ export async function makeVideos(
   assets: RenderAssets,
   screens: { width: number }[],
   onProgress?: (p: number) => void,
+  /** signed URL of the background clip, when the design has one */
+  backgroundUrl?: string,
 ): Promise<VideoPart[]> {
-  if (!doc.motion) throw new Error("This design doesn't move.");
+  if (!isMoving(doc)) throw new Error("This design doesn't move.");
   const W = doc.width;
   const H = doc.height;
-  const frames = frameCount(doc.motion);
+  const frames = Math.round(loopSeconds(doc) * MOTION_FPS);
+  const clip = doc.photo?.video ? await openClip(backgroundUrl, frames) : null;
   const full = document.createElement("canvas");
   full.width = W;
   full.height = H;
@@ -69,7 +92,13 @@ export async function makeVideos(
   try {
     for (let i = 0; i < frames; i++) {
       const t = i / MOTION_FPS;
-      renderDoc(ctx, doc, assets, { scale: 1, t });
+      let frameAssets = assets;
+      if (clip && doc.photo) {
+        const next = await clip.frames.next();
+        const frame = next.done ? null : next.value;
+        if (frame) frameAssets = { ...assets, images: new Map(assets.images).set(doc.photo.path, frame.canvas as HTMLCanvasElement) };
+      }
+      renderDoc(ctx, doc, frameAssets, { scale: 1, t });
       let x = 0;
       for (const o of outs) {
         o.ctx.drawImage(full, x, 0, o.width, H, 0, 0, o.width, H);
@@ -85,6 +114,8 @@ export async function makeVideos(
   } catch (err) {
     await Promise.all(outs.map((o) => o.output.cancel().catch(() => null)));
     throw err;
+  } finally {
+    clip?.input.dispose();
   }
   onProgress?.(1);
   const durationMs = Math.round((frames / MOTION_FPS) * 1000);
