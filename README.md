@@ -153,6 +153,28 @@ panel is bound in `panel_vnnox`: in live mode, jobs for unbound screens fail on 
   screens that show them. Deleting a design keeps its images in the library.
 - Fonts are self-hosted from `@fontsource` packages; QR codes use `qrcode-generator`.
 
+## Canva import
+
+- Library > Import from Canva (`/o/<slug>/library/canva`). Each person connects their own Canva
+  account (Canva Connect API, OAuth with PKCE: `/api/canva/connect` then `/api/canva/callback`).
+  Scopes: `design:meta:read`, `design:content:read`, `profile:read`. Nothing is written to Canva.
+- Tokens live in `canva_connections` (service role only), encrypted with a key derived from
+  `CANVA_CLIENT_SECRET` (`src/lib/canva/seal.ts`). Canva refresh tokens are single-use, so each
+  refresh saves the new pair at once. Disconnect deletes the row and revokes the token at Canva.
+- Import runs in three short server calls the browser drives (no long request): start the export,
+  poll until Canva is done (the server copies files into `<org_id>/canva-tmp/` for pictures, or
+  straight to `<org_id>/` for MP4s), then the browser sizes each picture with the same code as
+  uploads (`src/lib/content/fit.ts`) and `finishCanvaImport` records ordinary `media` rows. So the
+  approval and campus rules are exactly the uploader's. The steps carry an HMAC-signed ticket so
+  the browser can't change the design, page or graphic.
+- `media.canva_design_id/canva_page/canva_fit/canva_synced_at` remember the source. "Update from
+  Canva" on a library card re-exports that page at the same size and swaps the file in place;
+  screens that show it are queued, and a contributor's update goes back to waiting for approval.
+- Until `CANVA_CLIENT_ID` and `CANVA_CLIENT_SECRET` are set, the page explains that Canva import is
+  coming and points people to Upload. The Canva redirect URL must be
+  `<NEXT_PUBLIC_SITE_URL>/api/canva/callback` (or set `CANVA_REDIRECT_URL`). Before Canva approves
+  the integration, only the developer account that created it can connect.
+
 ## Screens side by side (groups)
 
 - `panel_groups` + `panel_group_members` (ordered left to right; a screen hangs in one group).

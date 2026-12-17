@@ -2,12 +2,14 @@ import Link from "next/link";
 import { ApprovalBadge, CampusTag } from "@/components/approval";
 import { ButtonLink, Card, Notice, PageHeader } from "@/components/ui";
 import { campusName, usableAt } from "@/lib/access";
-import { loadScreens, signPaths, DEFAULT_SIZE } from "@/lib/content/data";
+import { loadScreens, signPaths } from "@/lib/content/data";
+import { screenSizes } from "@/lib/content/sizes";
 import { loadOrg } from "@/lib/tenant";
 import { deleteMedia, renameMedia, setMediaPlace } from "./actions";
 import { reviewMedia } from "../approvals/actions";
 import { ConfirmButton } from "@/components/confirm-button";
 import { Uploader, type SizeOption } from "./uploader";
+import { CanvaRefreshButton } from "./canva/refresh-button";
 
 export default async function LibraryPage(props: PageProps<"/o/[slug]/library">) {
   const { slug } = await props.params;
@@ -22,16 +24,21 @@ export default async function LibraryPage(props: PageProps<"/o/[slug]/library">)
     duration_ms: number | null; bytes: number | null; uploaded_by: string | null; created_at: string;
     campus_id: string | null; shared_across_campuses: boolean; design_id: string | null;
     approval_status: string; review_note: string | null;
+    canva_design_id: string | null; canva_page: number | null; canva_fit: string | null; canva_synced_at: string | null;
   };
   const read = (cols: string) => supabase.from("media").select(cols).eq("org_id", org.id).order("created_at", { ascending: false });
   const [{ data: media }, screens, { data: usage }] = await Promise.all([
-    read(`${COLUMNS}, design_id, approval_status, review_note`).then(async (res) => {
-      if (!res.error) return { data: (res.data ?? []) as unknown as Row[] };
+    read(`${COLUMNS}, design_id, approval_status, review_note, canva_design_id, canva_page, canva_fit, canva_synced_at`).then(async (canva) => {
+      if (!canva.error) return { data: (canva.data ?? []) as unknown as Row[] };
+      // Until the Canva update is applied, read without its columns.
+      const res = await read(`${COLUMNS}, design_id, approval_status, review_note`);
+      const noCanva = { canva_design_id: null, canva_page: null, canva_fit: null, canva_synced_at: null };
+      if (!res.error) return { data: ((res.data ?? []) as unknown as Row[]).map((m) => ({ ...m, ...noCanva })) };
       // Until the approvals (or designs) update is applied, read what exists.
       const older = await read(`${COLUMNS}, design_id`);
       const base = older.error ? await read(COLUMNS) : older;
       return {
-        data: ((base.data ?? []) as unknown as Row[]).map((m) => ({ ...m, design_id: m.design_id ?? null, approval_status: "approved", review_note: null })),
+        data: ((base.data ?? []) as unknown as Row[]).map((m) => ({ ...m, design_id: m.design_id ?? null, approval_status: "approved", review_note: null, ...noCanva })),
       };
     }),
     loadScreens(supabase, org.id),
@@ -41,16 +48,7 @@ export default async function LibraryPage(props: PageProps<"/o/[slug]/library">)
   const uses = new Map<string, number>();
   for (const u of usage ?? []) uses.set(u.media_id, (uses.get(u.media_id) ?? 0) + 1);
 
-  // One size per distinct screen shape, named after the screens that have it.
-  const sizes: SizeOption[] = [];
-  for (const s of screens) {
-    const found = sizes.find((z) => z.widthPx === s.widthPx && z.heightPx === s.heightPx);
-    if (found) found.label = `${found.label.split(" (")[0]}, ${s.name} (${s.widthPx}×${s.heightPx})`;
-    else sizes.push({ label: `${s.name} (${s.widthPx}×${s.heightPx})`, widthPx: s.widthPx, heightPx: s.heightPx });
-  }
-  if (sizes.length === 0) {
-    sizes.push({ label: `Portrait poster (${DEFAULT_SIZE.widthPx}×${DEFAULT_SIZE.heightPx})`, ...DEFAULT_SIZE });
-  }
+  const sizes: SizeOption[] = screenSizes(screens);
 
   // Multisite: filter by campus. "mine" = shared library plus your own campus.
   const hasCampuses = campuses.length > 0;
@@ -79,6 +77,9 @@ export default async function LibraryPage(props: PageProps<"/o/[slug]/library">)
         action={
           <div className="flex gap-2">
             <ButtonLink href={`/o/${slug}/create`}>Create a graphic</ButtonLink>
+            {canUpload && (
+              <ButtonLink href={`/o/${slug}/library/canva`} variant="secondary">Import from Canva</ButtonLink>
+            )}
             <ButtonLink href={`/o/${slug}/playlists`} variant="secondary">Playlists</ButtonLink>
           </div>
         }
@@ -214,6 +215,20 @@ export default async function LibraryPage(props: PageProps<"/o/[slug]/library">)
                       <Link href={`/o/${slug}/create/${m.design_id}`} className="block min-h-9 content-center text-xs font-medium text-cloud hover:underline">
                         Edit design
                       </Link>
+                    )}
+                    {m.canva_design_id && canChange && (
+                      <CanvaRefreshButton
+                        slug={slug}
+                        orgId={org.id}
+                        mediaId={m.id}
+                        designId={m.canva_design_id}
+                        page={m.canva_page}
+                        kind={m.kind === "video" ? "video" : "image"}
+                        fit={(m.canva_fit as "fill" | "fit" | "original" | null) ?? "fill"}
+                        widthPx={m.width_px}
+                        heightPx={m.height_px}
+                        syncedAt={m.canva_synced_at}
+                      />
                     )}
                     {canChange && (
                       <form action={deleteMedia}>

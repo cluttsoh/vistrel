@@ -778,5 +778,14 @@ select _t.expect_count('select * from public.claim_publish_jobs(10)', 2);
 select _t.expect_count('select * from public.claim_publish_jobs(10)', 0);
 reset role;
 
+-- Canva sign-ins are server-only: signed-in people can't read or write them.
+set local role authenticated;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', true);
+select _t.expect_error('select 1 from public.canva_connections', '42501');
+select _t.expect_error($q$
+  insert into public.canva_connections (user_id, access_token, refresh_token, expires_at)
+  values ('00000000-0000-0000-0000-00000000000b', 'x', 'y', now())$q$, '42501');
+reset role;
+
 \echo 'All tenant isolation tests passed.'
 rollback;
