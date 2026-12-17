@@ -25,7 +25,11 @@ import {
   type WidgetLayer,
 } from "@/lib/design/types";
 import { createClient } from "@/lib/supabase/client";
-import { saveDesign } from "../actions";
+import { saveDesign, type RenderedPart } from "../actions";
+import type { EditorPhoto } from "../photo-actions";
+import { MotionControls } from "./motion-controls";
+import { PhotoPicker, type PhotoTools, type PickedPicture } from "./photo-picker";
+import { canMakeVideo, makeVideos } from "@/lib/design/video";
 
 export interface LibraryPicture {
   path: string;
@@ -47,6 +51,9 @@ interface Props {
   canOverwrite: boolean;
   pictures: LibraryPicture[];
   urls: Record<string, string>;
+  /** free photos and AI backgrounds brought in before */
+  photos: EditorPhoto[];
+  photoTools: PhotoTools;
 }
 
 type Handle = "se" | "e" | "s";
@@ -254,9 +261,12 @@ function arrowLabel(d: number) {
 
 const ARROW_GLYPH: Record<number, string> = { 315: "↖", 0: "↑", 45: "↗", 270: "←", 90: "→", 225: "↙", 180: "↓", 135: "↘" };
 
-export function Editor({ slug, orgId, timeZone, brand, initialDoc, initialName, designId: initialId, templateId, canSave, canOverwrite, pictures, urls }: Props) {
+export function Editor({ slug, orgId, timeZone, brand, initialDoc, initialName, designId: initialId, templateId, canSave, canOverwrite, pictures, urls: pageUrls, photos, photoTools }: Props) {
   const router = useRouter();
   const fontsReady = useFontsReady();
+  // Pictures brought in while editing (free photos, AI) join the page's signed URLs.
+  const [extraUrls, setExtraUrls] = useState<Record<string, string>>({});
+  const urls = useMemo(() => ({ ...pageUrls, ...extraUrls }), [pageUrls, extraUrls]);
   const images = usePictures(urls);
 
   const [hist, dispatch] = useReducer(historyReducer, { doc: initialDoc, past: [], future: [], merge: null });
@@ -323,6 +333,24 @@ export function Editor({ slug, orgId, timeZone, brand, initialDoc, initialName, 
     };
   }, [weatherSpots]);
 
+  // ---- movement preview --------------------------------------------------
+  const [playing, setPlaying] = useState(true);
+  const [motionT, setMotionT] = useState(0);
+  const moving = !!doc.motion && playing;
+  useEffect(() => {
+    if (!moving) return;
+    let raf = 0;
+    const start = performance.now() - motionT * 1000;
+    const tick = (ts: number) => {
+      setMotionT((ts - start) / 1000);
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+    // restart only when playing starts or stops
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [moving]);
+
   // ---- stage sizing ------------------------------------------------------
   const stageWrap = useRef<HTMLDivElement>(null);
   const [avail, setAvail] = useState({ w: 600, h: 720 });
@@ -353,8 +381,8 @@ export function Editor({ slug, orgId, timeZone, brand, initialDoc, initialName, 
     c.height = Math.round(dispH * dpr);
     const ctx = c.getContext("2d");
     if (!ctx) return;
-    renderDoc(ctx, doc, { images, brand, noise: grainTile(), live: { now, timeZone, weather } }, { scale: scale * dpr });
-  }, [doc, images, brand, fontsReady, dispW, dispH, scale, now, timeZone, weather]);
+    renderDoc(ctx, doc, { images, brand, noise: grainTile(), live: { now, timeZone, weather } }, { scale: scale * dpr, t: doc.motion ? motionT : 0 });
+  }, [doc, images, brand, fontsReady, dispW, dispH, scale, now, timeZone, weather, motionT]);
 
   const boxOf = useCallback(
     (l: Layer): Box => {
@@ -611,35 +639,55 @@ export function Editor({ slug, orgId, timeZone, brand, initialDoc, initialName, 
       const needed: Record<string, string> = {};
       for (const p of [...docPaths(doc), ...(brand.logoPath ? [brand.logoPath] : [])]) if (urls[p]) needed[p] = urls[p];
       const pics = await loadPictures(needed);
-      const full = document.createElement("canvas");
-      full.width = W;
-      full.height = H;
-      const ctx = full.getContext("2d");
-      if (!ctx) throw new Error("This browser can't draw the design.");
-      renderDoc(ctx, doc, { images: pics, brand, noise: grainTile(), live: { now: new Date(), timeZone, weather, forPanel: true } }, { scale: 1 });
-
+      const assets = { images: pics, brand, noise: grainTile(), live: { now: new Date(), timeZone, weather, forPanel: true } };
       const screens = doc.screens && doc.screens.length > 1 ? doc.screens : [{ width: W, label: "Screen" }];
       const supabase = createClient();
-      const parts = [];
-      let x = 0;
-      for (const [i, s] of screens.entries()) {
-        setStatus({ tone: "info", text: screens.length > 1 ? `Saving screen ${i + 1} of ${screens.length}…` : "Saving to your library…" });
-        const part = document.createElement("canvas");
-        part.width = s.width;
-        part.height = H;
-        part.getContext("2d")!.drawImage(full, x, 0, s.width, H, 0, 0, s.width, H);
-        x += s.width;
-        const blob = await new Promise<Blob>((resolve, reject) =>
-          part.toBlob((b) => (b ? resolve(b) : reject(new Error("The picture couldn't be made."))), "image/jpeg", 0.93),
-        );
-        const md5 = await md5Of(blob);
-        const path = `${orgId}/${crypto.randomUUID()}.jpg`;
-        const { error } = await supabase.storage.from("media").upload(path, blob, { contentType: "image/jpeg", upsert: false, cacheControl: "31536000" });
+      const parts: RenderedPart[] = [];
+      let stillNote: string | null = null;
+
+      const upload = async (blob: Blob, ext: "jpg" | "mp4") => {
+        const path = `${orgId}/${crypto.randomUUID()}.${ext}`;
+        const { error } = await supabase.storage
+          .from("media")
+          .upload(path, blob, { contentType: ext === "mp4" ? "video/mp4" : "image/jpeg", upsert: false, cacheControl: "31536000" });
         if (error) throw new Error(error.message);
         uploaded.push(path);
-        parts.push({ part: i, label: s.label, storagePath: path, md5, bytes: blob.size, widthPx: s.width, heightPx: H });
-      }
+        return { path, md5: await md5Of(blob) };
+      };
 
+      const video = doc.motion ? await canMakeVideo(screens.map((s) => s.width), H) : false;
+      if (doc.motion && !video) {
+        stillNote = "This browser can't make video, so it saved as a still picture. Open the design in Chrome, Edge or Safari and save again to keep the movement.";
+      }
+      if (doc.motion && video) {
+        const clips = await makeVideos(doc, assets, screens, (p) => setStatus({ tone: "info", text: `Making the moving version… ${Math.round(p * 100)}%` }));
+        for (const [i, clip] of clips.entries()) {
+          setStatus({ tone: "info", text: screens.length > 1 ? `Saving screen ${i + 1} of ${screens.length}…` : "Saving to your library…" });
+          const { path, md5 } = await upload(clip.blob, "mp4");
+          parts.push({ part: i, label: screens[i].label, storagePath: path, md5, bytes: clip.blob.size, widthPx: clip.width, heightPx: H, kind: "video", durationMs: clip.durationMs });
+        }
+      } else {
+        const full = document.createElement("canvas");
+        full.width = W;
+        full.height = H;
+        const ctx = full.getContext("2d");
+        if (!ctx) throw new Error("This browser can't draw the design.");
+        renderDoc(ctx, doc, assets, { scale: 1 });
+        let x = 0;
+        for (const [i, s] of screens.entries()) {
+          setStatus({ tone: "info", text: screens.length > 1 ? `Saving screen ${i + 1} of ${screens.length}…` : "Saving to your library…" });
+          const part = document.createElement("canvas");
+          part.width = s.width;
+          part.height = H;
+          part.getContext("2d")!.drawImage(full, x, 0, s.width, H, 0, 0, s.width, H);
+          x += s.width;
+          const blob = await new Promise<Blob>((resolve, reject) =>
+            part.toBlob((b) => (b ? resolve(b) : reject(new Error("The picture couldn't be made."))), "image/jpeg", 0.93),
+          );
+          const { path, md5 } = await upload(blob, "jpg");
+          parts.push({ part: i, label: s.label, storagePath: path, md5, bytes: blob.size, widthPx: s.width, heightPx: H });
+        }
+      }
       const res = await saveDesign({
         slug,
         designId: asCopy ? null : designId,
@@ -655,10 +703,11 @@ export function Editor({ slug, orgId, timeZone, brand, initialDoc, initialName, 
       setSavedDoc(doc);
       setSavedName(asCopy && designId ? `Copy of ${name}` : name);
       if (asCopy && designId) setName(`Copy of ${name}`);
+      const what = video ? (screens.length > 1 ? `${screens.length} looping videos` : "a looping video") : screens.length > 1 ? `${screens.length} images` : "";
       setStatus(
-        res.warning
-          ? { tone: "warn", text: res.warning, link: true }
-          : { tone: "info", text: screens.length > 1 ? `Saved ${screens.length} images to your library.` : "Saved to your library.", link: true },
+        res.warning || stillNote
+          ? { tone: "warn", text: [stillNote, res.warning].filter(Boolean).join(" "), link: true }
+          : { tone: "info", text: what ? `Saved ${what} to your library.` : "Saved to your library.", link: true },
       );
       if (res.id !== designId) {
         setDesignId(res.id);
@@ -877,15 +926,28 @@ export function Editor({ slug, orgId, timeZone, brand, initialDoc, initialName, 
                 {doc.photo ? (
                   <>
                     <Range label="Darken" min={0} max={0.9} step={0.05} value={doc.photo.dim} onChange={(v) => commit((d) => ({ ...d, photo: d.photo ? { ...d.photo, dim: v } : d.photo }), "dim")} format={(v) => `${Math.round(v * 100)}%`} />
+                    {doc.photo.credit && <p className="mt-1 text-[11px] text-muted">{doc.photo.credit}</p>}
                     <div className="mt-2 flex gap-3">
                       <button className="min-h-9 text-xs text-cloud hover:underline" onClick={() => setPicker("background")}>Change photo</button>
                       <button className="min-h-9 text-xs text-red-300 hover:underline" onClick={() => commit((d) => ({ ...d, photo: undefined }))}>Remove photo</button>
                     </div>
                   </>
                 ) : (
-                  <button className="min-h-9 text-xs text-cloud hover:underline" onClick={() => setPicker("background")}>Choose a photo from your library</button>
+                  <button className="min-h-9 text-xs text-cloud hover:underline" onClick={() => setPicker("background")}>
+                    {photoTools.stock || photoTools.ai ? "Choose a photo: yours, free photos or AI" : "Choose a photo from your library"}
+                  </button>
                 )}
               </div>
+              <MotionControls
+                motion={doc.motion}
+                hasPhoto={!!doc.photo}
+                playing={playing}
+                swatches={swatches}
+                onChange={(m, key) => commit((d) => ({ ...d, motion: m }), key)}
+                onTogglePlay={() => setPlaying((p) => !p)}
+                ColorField={ColorField}
+                Range={Range}
+              />
               <div className="mt-4 border-t border-line pt-4">
                 <Range label="Film grain (smooths gradients on LED)" min={0} max={0.2} step={0.01} value={doc.grain ?? 0} onChange={(v) => commit((d) => ({ ...d, grain: v }), "grain")} format={(v) => `${Math.round(v * 100)}`} />
               </div>
@@ -896,13 +958,17 @@ export function Editor({ slug, orgId, timeZone, brand, initialDoc, initialName, 
       </div>
 
       {picker && (
-        <PicturePicker
+        <PhotoPicker
+          slug={slug}
+          canvas={{ width: W, height: H }}
           pictures={pictures}
           urls={urls}
-          slug={slug}
+          photos={photos}
+          tools={photoTools}
           onClose={() => setPicker(null)}
-          onPick={(p) => {
-            if (picker === "background") commit((d) => ({ ...d, photo: { path: p.path, dim: d.photo?.dim ?? 0.45 } }));
+          onPick={(p: PickedPicture) => {
+            if (p.url) setExtraUrls((u) => ({ ...u, [p.path]: p.url! }));
+            if (picker === "background") commit((d) => ({ ...d, photo: { path: p.path, dim: d.photo?.dim ?? 0.45, ...(p.credit ? { credit: p.credit } : {}) } }));
             else if (layer && layer.kind === "image" && layer.src.type === "media") updateLayer(layer.id, { src: { type: "media", path: p.path }, name: p.title });
             else add.picture(p);
             setPicker(null);
@@ -1389,40 +1455,5 @@ function TextControls({ l, swatches, update }: { l: TextLayer; swatches: string[
       <Range label="Letter spacing" min={-0.05} max={0.5} step={0.01} value={l.letterSpacing ?? 0} onChange={(v) => update({ letterSpacing: v }, "ls")} format={(v) => v.toFixed(2)} />
       <Range label="Line spacing" min={0.7} max={2} step={0.02} value={l.lineHeight} onChange={(v) => update({ lineHeight: v }, "lh")} format={(v) => v.toFixed(2)} />
     </>
-  );
-}
-
-function PicturePicker({ pictures, urls, slug, onClose, onPick }: { pictures: LibraryPicture[]; urls: Record<string, string>; slug: string; onClose: () => void; onPick: (p: LibraryPicture) => void }) {
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4" role="dialog" aria-modal="true" aria-label="Choose a picture" onClick={onClose}>
-      <div className="max-h-[85vh] w-full max-w-3xl overflow-y-auto rounded-2xl border border-line bg-midnight-2 p-5" onClick={(e) => e.stopPropagation()}>
-        <div className="mb-4 flex items-center justify-between">
-          <h2 className="text-lg font-semibold">Choose a picture</h2>
-          <Button variant="ghost" onClick={onClose}>Close</Button>
-        </div>
-        {pictures.length === 0 ? (
-          <p className="text-sm text-muted">
-            No pictures yet. <Link href={`/o/${slug}/library`} className="text-cloud underline">Upload photos in the Library</Link>, then come back.
-          </p>
-        ) : (
-          <ul className="grid grid-cols-3 gap-3 sm:grid-cols-4">
-            {pictures.map((p) => (
-              <li key={p.path}>
-                <button onClick={() => onPick(p)} className="block w-full overflow-hidden rounded-lg ring-1 ring-line hover:ring-cloud">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={urls[p.path]} alt="" className="aspect-square w-full object-cover" loading="lazy" />
-                  <span className="block truncate px-2 py-1 text-left text-xs">{p.title}</span>
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
-    </div>
   );
 }

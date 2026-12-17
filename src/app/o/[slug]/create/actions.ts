@@ -23,6 +23,9 @@ export interface RenderedPart {
   bytes: number;
   widthPx: number;
   heightPx: number;
+  /** a looping MP4 for designs with movement; a JPEG otherwise */
+  kind?: "image" | "video";
+  durationMs?: number;
 }
 
 export interface SaveDesignInput {
@@ -107,6 +110,11 @@ export async function saveDesign(input: SaveDesignInput): Promise<{ id?: string;
   const checked = checkDoc(input.doc, org.id, input.width, input.height);
   if (!checked.doc) return fail(checked.error ?? "The design couldn't be read.");
   const name = input.name.trim().slice(0, 120) || "Untitled design";
+  for (const p of input.parts) {
+    const video = p.kind === "video";
+    if (video !== /\.mp4$/i.test(p.storagePath)) return fail("A saved file has the wrong type.");
+    if (video && (!checked.doc.motion || !(Number(p.durationMs) > 0 && Number(p.durationMs) <= 120_000))) return fail("The video is missing its length.");
+  }
   const pagesOk = await writeCountdownPages(checked.doc, org.id, org.time_zone || "America/New_York");
 
   // 1. The design itself (RLS: members create; editors or the maker change it).
@@ -151,10 +159,12 @@ export async function saveDesign(input: SaveDesignInput): Promise<{ id?: string;
   const replaced: string[] = [];
   for (const p of input.parts) {
     const title = input.parts.length > 1 ? `${name} (${p.part + 1} of ${input.parts.length}, ${p.label})`.slice(0, 120) : name;
+    const video = p.kind === "video";
     const row = {
       storage_path: p.storagePath,
-      kind: "image" as const,
-      mime_type: "image/jpeg",
+      kind: video ? ("video" as const) : ("image" as const),
+      mime_type: video ? "video/mp4" : "image/jpeg",
+      duration_ms: video ? Math.round(Number(p.durationMs)) : null,
       width_px: p.widthPx,
       height_px: p.heightPx,
       bytes: p.bytes,

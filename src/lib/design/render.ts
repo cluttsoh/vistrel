@@ -21,6 +21,7 @@ import {
   type Rect,
   type WeatherNow,
 } from "./widgets";
+import { drawMotion, loopPos, photoMove } from "./motion";
 
 type Ctx = CanvasRenderingContext2D;
 
@@ -751,8 +752,13 @@ export function layerBox(ctx: Ctx, l: Layer): Box {
   return { x: l.x, y: l.y, w: l.w, h: l.h };
 }
 
-export function renderDoc(ctx: Ctx, doc: DesignDoc, assets: RenderAssets, opts: { scale?: number; skip?: string } = {}) {
+/**
+ * `t` is the moment in seconds for designs with movement (see motion.ts);
+ * left out, the first frame is drawn, which is also the still preview.
+ */
+export function renderDoc(ctx: Ctx, doc: DesignDoc, assets: RenderAssets, opts: { scale?: number; skip?: string; t?: number } = {}) {
   const scale = opts.scale ?? 1;
+  const u = doc.motion ? loopPos(doc.motion, opts.t ?? 0) : 0;
   const full: Box = { x: 0, y: 0, w: doc.width, h: doc.height };
   ctx.save();
   ctx.setTransform(scale, 0, 0, scale, 0, 0);
@@ -767,11 +773,21 @@ export function renderDoc(ctx: Ctx, doc: DesignDoc, assets: RenderAssets, opts: 
   if (doc.photo) {
     const img = assets.images.get(doc.photo.path);
     if (img) {
+      const mv = photoMove(doc, u);
+      ctx.save();
+      if (mv.scale !== 1 || mv.dx || mv.dy) {
+        ctx.translate(doc.width / 2 + mv.dx, doc.height / 2 + mv.dy);
+        ctx.scale(mv.scale, mv.scale);
+        ctx.translate(-doc.width / 2, -doc.height / 2);
+      }
       drawPicture(ctx, img, full, "cover");
+      ctx.restore();
       ctx.fillStyle = `rgba(0,0,0,${Math.min(0.95, Math.max(0, doc.photo.dim))})`;
       ctx.fillRect(0, 0, doc.width, doc.height);
     }
   }
+
+  if (doc.motion) drawMotion(ctx, doc, u);
 
   for (const l of doc.layers) {
     if (l.hidden || l.id === opts.skip) continue;

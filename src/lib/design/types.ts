@@ -165,12 +165,26 @@ export interface DesignDoc {
   height: number;
   background: Paint;
   /** A picture from the library under everything, darkened so words read. */
-  photo?: { path: string; dim: number };
+  photo?: { path: string; dim: number; credit?: string };
+  /** Gentle movement: the design saves as a looping video instead of a picture. */
+  motion?: Motion;
   /** Fine film grain: keeps big gradients from banding on LED panels. */
   grain?: number;
   layers: Layer[];
   /** Screens side by side, left to right: each saves as its own image. */
   screens?: { width: number; label: string }[];
+}
+
+export type MotionEffect = "zoom" | "pan" | "drift" | "snow" | "lights" | "stars" | "sparkles" | "rays";
+
+export interface Motion {
+  effect: MotionEffect;
+  /** loop length; the video plays this long each time it comes up */
+  seconds: number;
+  /** 0.2..1: how much it moves, or how many flakes and lights */
+  amount: number;
+  /** flakes, lights, sparkles and rays are drawn in this colour */
+  color?: string;
 }
 
 export interface Brand {
