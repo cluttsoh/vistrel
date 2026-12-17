@@ -5,6 +5,7 @@ import { isHex } from "@/lib/design/color";
 import { ownPath } from "@/lib/design/validate";
 import { isFontKey } from "@/lib/design/types";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { discardUploads, isFreshUploadPath } from "@/lib/storage/discard";
 import { loadOrg } from "@/lib/tenant";
 
 export interface BrandInput {
@@ -25,9 +26,10 @@ export interface BrandInput {
 export async function saveBrand(input: BrandInput): Promise<{ error?: string }> {
   const { supabase, org, canEdit } = await loadOrg(input.slug);
   const admin = createAdminClient();
-  const newLogo = input.logoPath && ownPath(input.logoPath, org.id) ? input.logoPath : null;
+  const newLogo = input.logoPath && ownPath(input.logoPath, org.id) && input.logoPath.startsWith(`${org.id}/brand/`) && isFreshUploadPath(input.logoPath, org.id) ? input.logoPath : null;
   const fail = async (error: string) => {
-    if (newLogo) await admin.storage.from("media").remove([newLogo]);
+    // Only leftovers nobody uses can go (never another file in the folder).
+    if (newLogo) await discardUploads(org.id, [newLogo]);
     return { error };
   };
   if (!canEdit) return fail("Only editors can change the brand kit.");

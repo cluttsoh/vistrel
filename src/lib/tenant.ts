@@ -38,11 +38,15 @@ export function vocabulary(kind: OrgKind) {
 export async function loadOrg(slug: string) {
   const { supabase, userId } = await requireUser();
 
-  const { data: org } = await supabase
-    .from("organizations")
-    .select("id, name, slug, kind, status, time_zone")
-    .eq("slug", slug)
-    .maybeSingle<Organization>();
+  const findOrg = () =>
+    supabase.from("organizations").select("id, name, slug, kind, status, time_zone").eq("slug", slug).maybeSingle<Organization>();
+  let { data: org } = await findOrg();
+  if (!org) {
+    // Someone invited while already signed in (or following a deep link from
+    // an invite email) hasn't been through the picker that accepts invitations.
+    const { data: joined } = await supabase.rpc("accept_pending_invitations");
+    if (Array.isArray(joined) && joined.length > 0) ({ data: org } = await findOrg());
+  }
   if (!org) notFound();
 
   const [{ data: memberships }, { data: session }, { data: campusRows }] = await Promise.all([

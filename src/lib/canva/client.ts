@@ -178,7 +178,15 @@ export async function accessToken(cfg: CanvaConfig, userId: string): Promise<str
     return t.access_token;
   } catch (err) {
     if (err instanceof CanvaError && (err.status === 400 || err.status === 401)) {
-      await admin.from("canva_connections").delete().eq("user_id", userId);
+      // Canva refresh tokens work once. If another request (the importer polls
+      // while the page loads) refreshed at the same moment, its new token is
+      // saved already: use it rather than forgetting the connection.
+      const { data: now } = await admin.from("canva_connections").select("access_token, refresh_token, expires_at").eq("user_id", userId).maybeSingle();
+      if (now && now.refresh_token !== data.refresh_token && new Date(now.expires_at as string).getTime() > Date.now()) {
+        const token = decrypt(cfg.clientSecret, now.access_token as string);
+        if (token) return token;
+      }
+      await admin.from("canva_connections").delete().eq("user_id", userId).eq("refresh_token", data.refresh_token as string);
       throw new CanvaError("Your Canva sign-in has expired. Please connect Canva again.", 401, "reconnect");
     }
     throw err;

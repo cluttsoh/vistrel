@@ -104,11 +104,17 @@ export async function deletePlan(formData: FormData) {
 /** Sets (or clears) the playlist a screen plays when nothing else is planned. */
 export async function setDefaultPlaylist(formData: FormData) {
   const slug = String(formData.get("slug"));
-  const { supabase, org, userId } = await loadOrg(slug);
+  const { supabase, org, userId, canPublish } = await loadOrg(slug);
   const playlistId = String(formData.get("playlist_id") ?? "");
+  // "Every screen" means every screen this person plans for: a campus editor's
+  // own campus. Before, the first screen at another campus failed the whole
+  // save part-way through.
   const screens = formData.get("all_screens") === "on"
-    ? ((await supabase.from("panels").select("id").eq("org_id", org.id)).data ?? []).map((p) => p.id as string)
+    ? ((await supabase.from("panels").select("id, campus_id").eq("org_id", org.id)).data ?? [])
+        .filter((p) => canPublish((p.campus_id as string | null) ?? null))
+        .map((p) => p.id as string)
     : [String(formData.get("panel_id"))];
+  if (screens.length === 0) redirect(back(slug, formData, { error: "There are no screens you can plan for." }));
 
   for (const panelId of screens) {
     const { data: existing } = await supabase
