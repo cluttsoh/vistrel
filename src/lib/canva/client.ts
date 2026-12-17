@@ -24,6 +24,11 @@ export function canvaConfig(): CanvaConfig | null {
   return clientId && clientSecret ? { clientId, clientSecret } : null;
 }
 
+/** For staff only: which Canva settings this deployment can't see (names, never values). */
+export function missingCanvaSettings(): string[] {
+  return ["CANVA_CLIENT_ID", "CANVA_CLIENT_SECRET"].filter((k) => !process.env[k]?.trim());
+}
+
 /** Must match a Redirect URL saved in the Canva integration exactly. */
 export function redirectUri(origin: string): string {
   const fixed = process.env.CANVA_REDIRECT_URL?.trim();

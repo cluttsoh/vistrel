@@ -2,7 +2,8 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { ButtonLink, Card, Notice, PageHeader } from "@/components/ui";
 import { campusName } from "@/lib/access";
-import { accessToken, CanvaError, canvaConfig, getConnection, listDesigns, type CanvaDesign } from "@/lib/canva/client";
+import { getStaffRole } from "@/lib/auth";
+import { accessToken, CanvaError, canvaConfig, getConnection, listDesigns, missingCanvaSettings, type CanvaDesign } from "@/lib/canva/client";
 import { loadScreens } from "@/lib/content/data";
 import { screenSizes } from "@/lib/content/sizes";
 import { loadOrg } from "@/lib/tenant";
@@ -32,6 +33,7 @@ export default async function CanvaImportPage(props: PageProps<"/o/[slug]/librar
 
   const cfg = canvaConfig();
   if (!cfg) {
+    const staff = await getStaffRole();
     return (
       <>
         {header}
@@ -42,6 +44,14 @@ export default async function CanvaImportPage(props: PageProps<"/o/[slug]/librar
             designs straight into your library. Until then, download your design from Canva as a PNG or MP4 and use Upload graphics in
             the <Link href={`/o/${slug}/library`} className="text-cloud hover:underline">library</Link>.
           </p>
+          {staff && (
+            <div className="mt-4">
+              <Notice tone="warn">
+                Staff only: this deployment can&apos;t see {missingCanvaSettings().join(" and ")}. In Netlify, check the exact name, that
+                its scopes include Functions, and that it has a value for the Production context, then redeploy.
+              </Notice>
+            </div>
+          )}
         </Card>
       </>
     );
