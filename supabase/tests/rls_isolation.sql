@@ -575,7 +575,33 @@ select _t.expect_error($q$
     '[{"media_id":"a2000000-0000-0000-0000-000000000003"}]', 'ac000000-0000-0000-0000-000000000001')$q$, '23514');
 reset role;
 
+-- Play reports: the worker adds time; campus people see only their campus.
+set local role service_role;
+select _t.expect_count($q$select 1 where public.add_play_time('[
+  {"org_id":"a0000000-0000-0000-0000-000000000000","campus_id":"ac000000-0000-0000-0000-000000000001","panel_id":"a1000000-0000-0000-0000-000000000001","hour":"2026-12-13T15:00:00Z","kind":"content","media_id":"a2000000-0000-0000-0000-000000000003","label":"Welcome","seconds":600,"plays":60},
+  {"org_id":"a0000000-0000-0000-0000-000000000000","campus_id":null,"panel_id":"a1000000-0000-0000-0000-000000000000","hour":"2026-12-13T15:00:00Z","kind":"content","media_id":"a2000000-0000-0000-0000-000000000003","label":"Welcome","seconds":300,"plays":30}
+]') = 2$q$, 1);
+-- Adding again sums into the same hour.
+select public.add_play_time('[{"org_id":"a0000000-0000-0000-0000-000000000000","campus_id":"ac000000-0000-0000-0000-000000000001","panel_id":"a1000000-0000-0000-0000-000000000001","hour":"2026-12-13T15:00:00Z","kind":"content","media_id":"a2000000-0000-0000-0000-000000000003","seconds":60,"plays":6}]');
+select _t.expect_count($q$select 1 from public.play_hours where panel_id = 'a1000000-0000-0000-0000-000000000001' and seconds = 660 and plays = 66$q$, 1);
+reset role;
+set local role authenticated;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000010', true);
+select _t.expect_count('select 1 from public.play_hours', 1);
+select _t.expect_count($q$select 1 where (public.play_report('a0000000-0000-0000-0000-000000000000', '2026-12-01', '2027-01-01') #>> '{totals,plays}')::numeric = 66$q$, 1);
+select _t.expect_error($q$select public.add_play_time('[]')$q$, '42501');
+select _t.expect_error($q$insert into public.play_hours (org_id, panel_id, hour, kind) values
+  ('a0000000-0000-0000-0000-000000000000', 'a1000000-0000-0000-0000-000000000001', '2026-12-13T16:00:00Z', 'content')$q$, '42501');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000a', true);
+select _t.expect_count($q$select 1 where (public.play_report('a0000000-0000-0000-0000-000000000000', '2026-12-01', '2027-01-01') #>> '{totals,plays}')::numeric = 96$q$, 1);
+select _t.expect_count($q$select 1 where (public.play_report('a0000000-0000-0000-0000-000000000000', '2026-12-01', '2027-01-01', 'America/New_York', null, null, null, true) -> 'detail') is not null$q$, 1);
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', true);
+select _t.expect_count('select 1 from public.play_hours', 0);
+select _t.expect_error('select 1 from public.play_marks', '42501');
+reset role;
+
 -- Clean up so the staff checks below count as before.
+delete from public.play_hours;
 select set_config('request.jwt.claim.sub', '', true);
 delete from public.content_requests;
 delete from public.schedules where panel_id = 'a1000000-0000-0000-0000-000000000001';
