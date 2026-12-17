@@ -21,24 +21,41 @@ export const CATEGORIES: { id: TemplateCategory; label: string }[] = [
   { id: "menus", label: "Café & menus" },
 ];
 
-export type PackId = "christmas" | "easter";
+/** A pack's id: built-in packs use a word ("christmas"), packs Vistrel publishes from Admin use "p:<uuid>". */
+export type PackId = string;
+
+/** When a pack shows up on Create: fixed dates each year, or around Easter. */
+export type Season =
+  | { from: string; to: string } // "MM-DD", may wrap the new year
+  | { easter: [number, number] }; // days before and after Easter Sunday
 
 export interface Pack {
   id: PackId;
   name: string;
+  /** label on the pack's tab, e.g. "Christmas" */
+  short: string;
   blurb: string;
+  /** no season = an anytime pack */
+  season?: Season;
+  /** templates from elsewhere that also belong in this pack */
+  include?: string[];
 }
 
-/** Seasonal packs: a matching set of designs for one season, added in one go. */
+/**
+ * The first two seasonal packs. The full list, with every season, lives in
+ * catalog.ts (PACK_LIST); this stays for the templates below that name them.
+ */
 export const PACKS: Pack[] = [
-  { id: "christmas", name: "Christmas pack", blurb: "Countdown, service times, welcome, offering and wayfinding, all in candlelight and evergreen." },
-  { id: "easter", name: "Easter pack", blurb: "Holy Week, Good Friday, a sunrise countdown, the egg hunt and an Easter welcome." },
+  { id: "christmas", short: "Christmas", name: "Christmas pack", season: { from: "11-01", to: "12-26" }, blurb: "Countdown, service times, welcome, offering and wayfinding, all in candlelight and evergreen." },
+  { id: "easter", short: "Easter", name: "Easter pack", season: { easter: [42, 1] }, blurb: "Holy Week, Good Friday, a sunrise countdown, the egg hunt and an Easter welcome." },
 ];
 
 export interface BuildOpts {
   /** the church's time zone, for countdown dates */
   timeZone?: string;
   now?: Date;
+  /** screens side by side, left to right (library designs resize to fit them) */
+  partWidths?: number[];
 }
 
 export interface Template {
@@ -67,7 +84,7 @@ interface TextOpts {
 }
 
 /** Layout helpers in poster coordinates (1080 wide, 1920 tall). */
-function canvas(W: number, H: number, brand: Brand, opts: BuildOpts = {}) {
+export function canvas(W: number, H: number, brand: Brand, opts: BuildOpts = {}) {
   const k = Math.min(W / 1080, H / 1920);
   const ky = H / 1920;
   const X = (x: number) => W / 2 + (x - 540) * k;
@@ -160,10 +177,10 @@ function canvas(W: number, H: number, brand: Brand, opts: BuildOpts = {}) {
   return api;
 }
 
-const lin = (angle: number, ...colors: [number, string][]): Paint => ({ kind: "linear", angle, stops: colors.map(([at, color]) => ({ at, color })) });
-const rad = (cx: number, cy: number, r: number, ...colors: [number, string][]): Paint => ({ kind: "radial", cx, cy, r, stops: colors.map(([at, color]) => ({ at, color })) });
+export const lin = (angle: number, ...colors: [number, string][]): Paint => ({ kind: "linear", angle, stops: colors.map(([at, color]) => ({ at, color })) });
+export const rad = (cx: number, cy: number, r: number, ...colors: [number, string][]): Paint => ({ kind: "radial", cx, cy, r, stops: colors.map(([at, color]) => ({ at, color })) });
 
-function short(name: string) {
+export function short(name: string) {
   return name.length > 26 ? name.replace(/\b(Church|Community|Fellowship|Ministries)\b/gi, "").trim() : name;
 }
 
@@ -840,7 +857,7 @@ export const TEMPLATES: Template[] = [
   },
 ];
 
-function withA(hex: string, a: number) {
+export function withA(hex: string, a: number) {
   const h = hex.replace("#", "");
   const n = parseInt(h.length === 3 ? h.split("").map((x) => x + x).join("") : h, 16);
   return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${a})`;

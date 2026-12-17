@@ -7,7 +7,10 @@ import { DesignPreview } from "@/components/design/design-preview";
 import { ConfirmButton } from "@/components/confirm-button";
 import { Card, Select } from "@/components/ui";
 import type { CanvasSize } from "@/lib/design/data";
-import { blankDoc, CATEGORIES, PACKS, TEMPLATES, type PackId, type Shelf, type TemplateCategory } from "@/lib/design/templates";
+import { ALL_TEMPLATES, PACK_LIST } from "@/lib/design/catalog";
+import { mergeLibrary, type LibraryItem, type LibraryPack, type PackSetting } from "@/lib/design/library";
+import { orderPacks, timing, timingNote, type Day } from "@/lib/design/seasons";
+import { blankDoc, CATEGORIES, type PackId, type Shelf, type TemplateCategory } from "@/lib/design/templates";
 import type { Brand, CustomFontKey, DesignDoc } from "@/lib/design/types";
 import { isMoving } from "@/lib/design/motion";
 import { addPack, deleteDesign, duplicateDesign } from "./actions";
@@ -33,11 +36,15 @@ interface Props {
   timeZone: string;
   /** the church's uploaded fonts */
   fonts: { key: CustomFontKey; label: string; url: string }[];
+  /** packs Vistrel published, and staff settings for the built-in ones */
+  library: { items: LibraryItem[]; packs: LibraryPack[]; settings: PackSetting[] };
+  /** the church's date today, worked out on the server so the page doesn't jump */
+  today: Day;
 }
 
 const CARD_W = 180;
 
-export function Gallery({ slug, brand, sizes, designs, urls, shelf, canCreate, timeZone, fonts }: Props) {
+export function Gallery({ slug, brand, sizes, designs, urls, shelf, canCreate, timeZone, fonts, library, today }: Props) {
   const builtIn = useFontsReady();
   const custom = useCustomFonts(fonts);
   const ready = builtIn && custom;
@@ -46,23 +53,32 @@ export function Gallery({ slug, brand, sizes, designs, urls, shelf, canCreate, t
   const [category, setCategory] = useState<TemplateCategory | "all">("all");
   const size = sizes.find((s) => s.key === sizeKey) ?? sizes[0];
 
-  const shelfTemplates = useMemo(() => TEMPLATES.filter((t) => t.shelves.includes(shelf)), [shelf]);
+  const merged = useMemo(
+    () => mergeLibrary(PACK_LIST, ALL_TEMPLATES, library.settings, library.packs, library.items, shelf),
+    [library, shelf],
+  );
+  const shelfTemplates = useMemo(() => merged.templates.filter((t) => t.shelves.includes(shelf)), [merged, shelf]);
   const docs = useMemo(
-    () => new Map(shelfTemplates.map((t) => [t.id, t.build(size.width, size.height, brand, { timeZone })])),
-    [shelfTemplates, size.width, size.height, brand, timeZone],
+    () => new Map(shelfTemplates.map((t) => [t.id, t.build(size.width, size.height, brand, { timeZone, partWidths: size.partWidths })])),
+    [shelfTemplates, size.width, size.height, size.partWidths, brand, timeZone],
   );
   const blank = useMemo(() => blankDoc(size.width, size.height, brand), [size.width, size.height, brand]);
-  const shown = shelfTemplates.filter((t) => category === "all" || t.category === category);
+  // "All" keeps the grid short: seasonal designs show there only while in season.
+  const inSeasonIds = useMemo(
+    () => new Set(merged.packs.filter((p) => timing(p.season, today) === "now").flatMap((p) => p.templates.map((t) => t.id))),
+    [merged.packs, today],
+  );
+  const shown = shelfTemplates.filter((t) => (category === "all" ? t.category !== "seasonal" || inSeasonIds.has(t.id) : t.category === category));
   const usedCategories = CATEGORIES.filter((c) => shelfTemplates.some((t) => t.category === c.id));
   // Wide canvases get wider cards so the words stay readable.
   const cardW = size.width > size.height ? 340 : CARD_W;
-  const packs = PACKS.map((p) => ({ ...p, templates: shelfTemplates.filter((t) => t.pack === p.id) })).filter((p) => p.templates.length > 0);
-  const [pack, setPack] = useState<PackId>(() => {
-    const m = new Date().getMonth();
-    // Easter pack from January to April, Christmas the rest of the year.
-    return m <= 3 && packs.some((p) => p.id === "easter") ? "easter" : (packs[0]?.id ?? "christmas");
-  });
+  // In season first, then coming up, then anytime packs; the rest behind "More packs".
+  const packs = useMemo(() => orderPacks(merged.packs, today), [merged.packs, today]);
+  const [showAll, setShowAll] = useState(false);
+  const [pack, setPack] = useState<PackId | null>(null);
   const openPack = packs.find((p) => p.id === pack) ?? packs[0];
+  const tabs = packs.filter((p) => showAll || timing(p.season, today) !== "later" || p.id === openPack?.id);
+  const hiddenCount = packs.length - packs.filter((p) => timing(p.season, today) !== "later").length;
   const href = (template: string) => `/o/${slug}/create/new?template=${template}&size=${encodeURIComponent(size.key)}`;
 
   return (
@@ -119,32 +135,44 @@ export function Gallery({ slug, brand, sizes, designs, urls, shelf, canCreate, t
         <section className="overflow-hidden rounded-3xl border border-warm-line bg-warm p-5 shadow-[var(--shadow-card)] sm:p-6">
           <div className="mb-4 flex flex-wrap items-end justify-between gap-4">
             <div className="max-w-xl">
-              <p className="text-xs font-semibold uppercase tracking-[0.2em] text-amber-200/80">Seasonal packs</p>
+              <p className="text-xs font-semibold uppercase tracking-[0.2em] text-amber-200/80">Template library · from Vistrel</p>
               <h2 className="mt-1 text-2xl font-semibold">{openPack.name}</h2>
               <p className="mt-1 text-sm text-muted">{openPack.blurb} Every design comes in your colours, at the size you pick.</p>
             </div>
-            <div className="flex flex-wrap items-center gap-2">
-              {packs.map((p) => (
+            {canCreate && (
+              <form action={addPack}>
+                <input type="hidden" name="slug" value={slug} />
+                <input type="hidden" name="pack" value={openPack.id} />
+                <input type="hidden" name="size" value={size.key} />
+                <button className="min-h-10 rounded-full bg-cloud px-5 text-sm font-semibold text-white hover:opacity-90">
+                  Add all {openPack.templates.length} to my designs
+                </button>
+              </form>
+            )}
+          </div>
+          <div role="tablist" aria-label="Packs" className="mb-4 flex gap-2 overflow-x-auto pb-1">
+            {tabs.map((p) => {
+              const tm = timing(p.season, today);
+              return (
                 <button
                   key={p.id}
+                  role="tab"
                   onClick={() => setPack(p.id)}
-                  aria-pressed={p.id === openPack.id}
-                  className={`min-h-10 rounded-full border px-4 text-sm font-medium ${p.id === openPack.id ? "border-amber-200/70 bg-amber-200/10 text-snow" : "border-line text-muted hover:text-snow"}`}
+                  aria-selected={p.id === openPack.id}
+                  className={`flex min-h-12 shrink-0 flex-col items-start justify-center rounded-2xl border px-4 py-1.5 text-left ${p.id === openPack.id ? "border-amber-200/70 bg-amber-200/10 text-snow" : "border-line text-muted hover:text-snow"}`}
                 >
-                  {p.id === "christmas" ? "Christmas" : "Easter"}
+                  <span className="whitespace-nowrap text-sm font-medium">{p.short}</span>
+                  <span className={`whitespace-nowrap text-[11px] ${tm === "now" ? "font-semibold text-ok" : "text-muted"}`}>
+                    {tm === "now" && p.season ? `In season · ${timingNote(p.season, today).toLowerCase()}` : timingNote(p.season, today)}
+                  </span>
                 </button>
-              ))}
-              {canCreate && (
-                <form action={addPack}>
-                  <input type="hidden" name="slug" value={slug} />
-                  <input type="hidden" name="pack" value={openPack.id} />
-                  <input type="hidden" name="size" value={size.key} />
-                  <button className="min-h-10 rounded-full bg-cloud px-5 text-sm font-semibold text-white hover:opacity-90">
-                    Add all {openPack.templates.length} to my designs
-                  </button>
-                </form>
-              )}
-            </div>
+              );
+            })}
+            {hiddenCount > 0 && (
+              <button onClick={() => setShowAll((v) => !v)} className="min-h-12 shrink-0 whitespace-nowrap rounded-2xl border border-dashed border-line px-4 text-sm font-medium text-muted hover:text-snow">
+                {showAll ? "Fewer packs" : `More packs (${hiddenCount})`}
+              </button>
+            )}
           </div>
           <ul className="flex gap-4 overflow-x-auto pb-2">
             {openPack.templates.map((t) => {

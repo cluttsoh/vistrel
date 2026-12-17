@@ -6,7 +6,9 @@ import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { countdownHtml } from "@/lib/design/countdown-html";
 import { loadBrand, loadCanvasSizes } from "@/lib/design/data";
-import { PACKS, shelfFor, TEMPLATES } from "@/lib/design/templates";
+import { shelfFor } from "@/lib/design/templates";
+import { churchLibrary } from "@/lib/design/library-load";
+import { buildForChurch } from "@/lib/design/library-server";
 import type { DesignDoc, FontKey, WidgetLayer } from "@/lib/design/types";
 import { fontFile } from "@/lib/design/widgets";
 import { queueScreenUpdate } from "@/lib/content/data";
@@ -269,30 +271,28 @@ export async function addPack(formData: FormData) {
   const sizeKey = String(formData.get("size"));
   const { supabase, org, userId, canUpload } = await loadOrg(slug);
   if (!canUpload) throw new Error("You don't have permission to make graphics.");
-  const pack = PACKS.find((p) => p.id === packId);
-  if (!pack) throw new Error("That pack doesn't exist.");
-  const [{ brand }, sizes] = await Promise.all([loadBrand(supabase, org), loadCanvasSizes(supabase, org.id)]);
-  const size = sizes.find((s) => s.key === sizeKey) ?? sizes[0];
   const shelf = shelfFor(org.kind);
-  const templates = TEMPLATES.filter((t) => t.pack === pack.id && t.shelves.includes(shelf));
-  const rows = templates.map((t) => {
-    const doc = t.build(size.width, size.height, brand, { timeZone: org.time_zone || undefined });
-    if (size.partWidths.length > 1) doc.screens = size.partWidths.map((w, i) => ({ width: w, label: size.partLabels[i] }));
-    return {
+  const [{ brand }, sizes, library] = await Promise.all([loadBrand(supabase, org), loadCanvasSizes(supabase, org.id), churchLibrary(createAdminClient(), shelf)]);
+  const pack = library.packs.find((p) => p.id === packId);
+  if (!pack) throw new Error("That pack doesn't exist.");
+  const size = sizes.find((s) => s.key === sizeKey) ?? sizes[0];
+  const rows = [];
+  for (const t of pack.templates) {
+    rows.push({
       org_id: org.id,
       name: t.name,
       template_id: t.id,
       width_px: size.width,
       height_px: size.height,
       parts: size.partWidths.length,
-      doc,
+      doc: await buildForChurch(t, size, brand, org),
       created_by: userId,
-    };
-  });
+    });
+  }
   if (rows.length) {
     const { error } = await supabase.from("designs").insert(rows);
     if (error) throw new Error("The pack couldn't be added. Please try again.");
   }
   revalidatePath(`/o/${slug}/create`);
-  redirect(`/o/${slug}/create?added=${pack.id}`);
+  redirect(`/o/${slug}/create?added=${encodeURIComponent(pack.id)}`);
 }

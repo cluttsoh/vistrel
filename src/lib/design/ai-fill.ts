@@ -9,7 +9,8 @@
  *
  * Plain TypeScript, no server imports, so it is unit-tested directly.
  */
-import { TEMPLATES, type Shelf, type Template } from "./templates";
+import { ALL_TEMPLATES } from "./catalog";
+import type { Shelf, Template } from "./templates";
 import type { Brand, DesignDoc, TextLayer, WidgetLayer } from "./types";
 
 export interface SlotText {
@@ -77,10 +78,10 @@ const role = (l: TextLayer, biggest: number) =>
   l.size >= biggest * 0.8 ? "headline" : l.size >= biggest * 0.4 ? "subhead" : l.uppercase ? "small caps label" : "detail";
 
 /** One template described for the model, slot by slot, at the real size. */
-export function describeTemplate(t: Template, doc: DesignDoc): string {
+export function describeTemplate(t: Template, doc: DesignDoc, packName?: string): string {
   const texts = doc.layers.filter((l): l is TextLayer => l.kind === "text");
   const biggest = Math.max(1, ...texts.map((l) => l.size));
-  const lines = [`## ${t.id}: "${t.name}" (${t.category}${t.pack ? `, ${t.pack} pack` : ""})`];
+  const lines = [`## ${t.id}: "${t.name}" (${t.category}${packName ? `, ${packName}` : t.pack && !t.pack.includes(":") ? `, ${t.pack} pack` : ""})`];
   doc.layers.forEach((l, i) => {
     if (l.kind === "text") {
       const longest = Math.max(...l.text.split("\n").map((s) => s.length));
@@ -99,7 +100,7 @@ export function describeTemplate(t: Template, doc: DesignDoc): string {
 }
 
 export function templatesFor(shelf: Shelf): Template[] {
-  return TEMPLATES.filter((t) => t.shelves.includes(shelf));
+  return ALL_TEMPLATES.filter((t) => t.shelves.includes(shelf));
 }
 
 /** Throws away anything malformed so a bad answer can never break a design. */
