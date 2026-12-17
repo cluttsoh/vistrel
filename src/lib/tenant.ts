@@ -2,7 +2,7 @@ import "server-only";
 
 import { notFound } from "next/navigation";
 import { requireUser } from "@/lib/auth";
-import { bestRole, canPublishAt, homeCampus, placesFor, type Access, type Campus, type OrgRole } from "@/lib/access";
+import { assignableAt, bestRole, canManageAt, canPublishAt, homeCampus, placesFor, type Access, type Campus, type OrgRole } from "@/lib/access";
 
 export type OrgKind = "church" | "school" | "business" | "other";
 export type { OrgRole } from "@/lib/access";
@@ -73,6 +73,10 @@ export async function loadOrg(slug: string) {
   const canUpload = canEdit || role === "contributor";
   /** Publishes directly (and approves others' work) at this campus; null = shared library. */
   const canPublish = (campusId: string | null) => canPublishAt(access, campusId, assist);
+  /** Manages screens, groups, screen times and people at this campus; null = church-wide. */
+  const canManageScreen = (campusId: string | null) => canManageAt(access, campusId, assist);
+  /** Roles this person may give someone at that campus. */
+  const assignable = (campusId: string | null) => assignableAt(access, campusId, assist);
   /** Contributors: they suggest changes, which an editor approves. */
   const needsApproval = !canEdit && canUpload;
 
@@ -86,6 +90,8 @@ export async function loadOrg(slug: string) {
     canEdit,
     canUpload,
     canPublish,
+    canManageScreen,
+    assignable,
     needsApproval,
     access,
     campuses,
@@ -93,6 +99,8 @@ export async function loadOrg(slug: string) {
     /** Where the caller can add content (null = shared library). */
     uploadPlaces: placesFor(access, campuses, { assist }),
     publishPlaces: placesFor(access, campuses, { publish: true, assist }),
+    /** Where the caller manages screens and people (null = church-wide). */
+    managePlaces: [null, ...campuses.map((c) => c.id)].filter((c) => canManageAt(access, c, assist)),
     words: vocabulary(org.kind),
   };
 }

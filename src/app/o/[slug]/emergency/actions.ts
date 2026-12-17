@@ -30,7 +30,7 @@ export interface StartEmergencyInput {
 }
 
 export async function startEmergency(input: StartEmergencyInput): Promise<{ id?: string; error?: string }> {
-  const { supabase, org, userId, canEdit } = await loadOrg(input.slug);
+  const { supabase, org, userId, canEdit, canPublish } = await loadOrg(input.slug);
   const admin = createAdminClient();
   const uploaded = Object.values(input.images ?? {})
     .map((i) => i?.path)
@@ -48,7 +48,10 @@ export async function startEmergency(input: StartEmergencyInput): Promise<{ id?:
 
   const walls = await loadWalls(supabase, org.id).catch(() => []);
   const screens = await loadScreens(supabase, org.id, walls);
-  const outputs = emergencyOutputs(screens, walls);
+  // Campus editors: "every screen" means every screen at their campus.
+  const { data: places } = await supabase.from("panels").select("id, campus_id").eq("org_id", org.id);
+  const campusOf = new Map((places ?? []).map((p) => [p.id as string, (p.campus_id as string | null) ?? null]));
+  const outputs = emergencyOutputs(screens, walls).filter((o) => o.panelIds.every((id) => canPublish(campusOf.get(id) ?? null)));
   const chosen = input.allScreens ? outputs : outputs.filter((o) => input.players.includes(o.playerPanelId));
   if (chosen.length === 0) return fail("Pick at least one screen.");
 
@@ -75,6 +78,9 @@ export async function startEmergency(input: StartEmergencyInput): Promise<{ id?:
   });
   if (error || !id) {
     console.error("start_emergency failed", error);
+    if (error?.code === "55006") {
+      return fail("Another campus has an emergency message on, and only their editors or church-wide staff can replace it. If anyone is in danger, call 911 first.");
+    }
     return fail(
       /start_emergency|schema cache|does not exist/i.test(error?.message ?? "")
         ? "Emergency messages need a one-time database update first. Ask your Vistrel contact."
@@ -126,7 +132,13 @@ export async function endEmergency(formData: FormData) {
   const { data: alert } = await supabase.from("emergency_alerts").select("id, sent_to").eq("id", id).eq("org_id", org.id).maybeSingle();
   if (!alert) throw new Error("That emergency message wasn't found.");
   const { error } = await supabase.rpc("end_emergency", { target_alert: id });
-  if (error) throw new Error("The emergency message couldn't be ended. Please try again.");
+  if (error) {
+    throw new Error(
+      error.code === "42501"
+        ? "This emergency message covers screens at another campus. Ask their editors or your church-wide staff to end it."
+        : "The emergency message couldn't be ended. Please try again.",
+    );
+  }
 
   const admin = createAdminClient();
   await admin

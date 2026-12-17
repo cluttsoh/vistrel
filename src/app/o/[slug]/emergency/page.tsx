@@ -9,13 +9,22 @@ import { EmergencyConsole } from "./console";
 
 export default async function EmergencyPage(props: PageProps<"/o/[slug]/emergency">) {
   const { slug } = await props.params;
-  const { supabase, org, canEdit, words } = await loadOrg(slug);
+  const { supabase, org, canEdit, canPublish, words } = await loadOrg(slug);
 
   const walls = await loadWalls(supabase, org.id).catch(() => [] as Wall[]);
-  const [screens, state] = await Promise.all([loadScreens(supabase, org.id, walls), loadEmergencyState(supabase, org.id)]);
-  const outputs = emergencyOutputs(screens, walls);
+  const [screens, state, { data: places }] = await Promise.all([
+    loadScreens(supabase, org.id, walls),
+    loadEmergencyState(supabase, org.id),
+    supabase.from("panels").select("id, campus_id").eq("org_id", org.id),
+  ]);
+  // Campus editors send to (and end alerts on) their own campus's screens only.
+  const campusOf = new Map((places ?? []).map((p) => [p.id as string, (p.campus_id as string | null) ?? null]));
+  const mine = (panelId: string) => canPublish(campusOf.get(panelId) ?? null);
+  const outputs = emergencyOutputs(screens, walls).filter((o) => o.panelIds.every(mine));
 
   const active = state.active;
+  // Screens since moved to another church don't count.
+  const canEnd = !active || active.panelIds.filter((id) => campusOf.has(id)).every(mine);
   const activeUrls = active ? await signPaths(supabase, Object.values(active.images).map((i) => i.path)) : new Map<string, string>();
   const activeImages: Record<string, string> = {};
   if (active) {
@@ -39,9 +48,19 @@ export default async function EmergencyPage(props: PageProps<"/o/[slug]/emergenc
           </Notice>
         </div>
       )}
-      {screens.length === 0 ? (
+      {active && !canEnd && (
+        <div className="mb-4">
+          <Notice tone="warn">
+            This emergency message covers screens at another {words.site}. Only their editors, or your church-wide staff, can end or
+            change it. If anyone is in danger, call 911 first.
+          </Notice>
+        </div>
+      )}
+      {screens.length === 0 || outputs.length === 0 ? (
         <Card>
-          <p className="text-sm text-muted">No screens are assigned to your {words.org} yet.</p>
+          <p className="text-sm text-muted">
+            {screens.length === 0 ? `No screens are assigned to your ${words.org} yet.` : `None of the screens are at your ${words.site}.`}
+          </p>
         </Card>
       ) : (
         <EmergencyConsole
@@ -49,7 +68,7 @@ export default async function EmergencyPage(props: PageProps<"/o/[slug]/emergenc
           orgId={org.id}
           orgName={org.name}
           timeZone={org.time_zone}
-          canEdit={canEdit && state.ready}
+          canEdit={canEdit && state.ready && canEnd}
           outputs={outputs}
           active={
             active

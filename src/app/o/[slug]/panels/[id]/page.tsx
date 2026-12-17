@@ -23,7 +23,13 @@ const JOB_WORDS: Record<string, string> = {
 export default async function ScreenPage(props: PageProps<"/o/[slug]/panels/[id]">) {
   const { slug, id } = await props.params;
   const search = await props.searchParams;
-  const { supabase, org, canEdit, canManage } = await loadOrg(slug);
+  const { supabase, org, canPublish, canManageScreen } = await loadOrg(slug);
+  // Campus roles: editors and admins act only on their own campus's screens.
+  const { data: places } = await supabase.from("panels").select("id, campus_id").eq("org_id", org.id);
+  const campusOf = new Map((places ?? []).map((p) => [p.id as string, (p.campus_id as string | null) ?? null]));
+  const screenCampus = campusOf.get(id) ?? null;
+  const canEdit = canPublish(screenCampus);
+  const canManage = canManageScreen(screenCampus);
 
   const walls = await loadWalls(supabase, org.id).catch(() => [] as Wall[]);
   const [screens, rows, playlists, { data: jobs }, emergency] = await Promise.all([
@@ -183,7 +189,7 @@ export default async function ScreenPage(props: PageProps<"/o/[slug]/panels/[id]
             canManage={canManage}
             timeZone={org.time_zone}
             drivenByName={driver?.name ?? null}
-            otherScreens={Math.max(0, screens.filter((s) => !s.drivenBy).length - 1)}
+            otherScreens={Math.max(0, screens.filter((s) => !s.drivenBy && canManageScreen(campusOf.get(s.id) ?? null)).length - 1)}
             live={process.env.VNNOX_MODE === "live"}
           />
         </div>

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canPublishAt, homeCampus, placesFor, roleAt, usableAt, type Access } from "./access";
+import { assignableAt, canManageAt, canPublishAt, homeCampus, placesFor, roleAt, usableAt, type Access } from "./access";
 
 const campuses = [{ id: "n", name: "North" }, { id: "s", name: "South" }];
 
@@ -35,5 +35,20 @@ describe("campus roles", () => {
     expect(usableAt("s", false, "n")).toBe(false);
     expect(usableAt("s", false, null)).toBe(false);
     expect(usableAt("n", false, "n")).toBe(true);
+  });
+});
+
+describe("campus management", () => {
+  const northAdmin: Access[] = [{ role: "admin", campusId: "n" }];
+  it("a campus admin manages only their campus", () => {
+    expect(canManageAt(northAdmin, "n")).toBe(true);
+    expect(canManageAt(northAdmin, "s")).toBe(false);
+    expect(canManageAt(northAdmin, null)).toBe(false);
+    expect(canManageAt([{ role: "editor", campusId: null }], "n")).toBe(false);
+  });
+  it("roles they may give", () => {
+    expect(assignableAt(northAdmin, "n")).toEqual(["editor", "contributor"]);
+    expect(assignableAt(northAdmin, null)).toEqual([]);
+    expect(assignableAt([{ role: "owner", campusId: null }], "s")).toEqual(["owner", "admin", "editor", "contributor"]);
   });
 });

@@ -14,12 +14,12 @@ import { EditGroupToggle, GroupEditor } from "./group-editor";
 
 export default async function PanelsPage(props: PageProps<"/o/[slug]/panels">) {
   const { slug } = await props.params;
-  const { supabase, org, canManage, words } = await loadOrg(slug);
+  const { supabase, org, canManage, canManageScreen, words } = await loadOrg(slug);
 
   const [{ data: panels }, walls, rows, playlists, emergency, alerts] = await Promise.all([
     supabase
       .from("panels")
-      .select("id, friendly_name, serial_number, model, status, width_px, height_px, firmware_version, last_seen_at, campuses(name)")
+      .select("id, friendly_name, serial_number, model, status, width_px, height_px, firmware_version, last_seen_at, campus_id, campuses(name)")
       .eq("org_id", org.id)
       .order("friendly_name"),
     loadWalls(supabase, org.id).catch(() => [] as Wall[]),
@@ -36,7 +36,14 @@ export default async function PanelsPage(props: PageProps<"/o/[slug]/panels">) {
   ]);
   const screenById = new Map(screens.map((s) => [s.id, s]));
   const wallOf = (panelId: string) => walls.find((w) => w.members.some((m) => m.panelId === panelId));
-  const picks = screens.map((s) => ({
+  // Campus admins manage (and group) only their campus's screens.
+  const campusOf = new Map((panels ?? []).map((p) => [p.id as string, (p.campus_id as string | null) ?? null]));
+  const manages = (panelId: string) => canManageScreen(campusOf.get(panelId) ?? null);
+  const managesWall = (w: Wall) => {
+    const camps = [...new Set(w.members.map((m) => campusOf.get(m.panelId) ?? null))];
+    return w.members.every((m) => manages(m.panelId)) && canManageScreen(camps.length === 1 ? camps[0] : null);
+  };
+  const picks = screens.filter((s) => manages(s.id)).map((s) => ({
     id: s.id,
     name: s.name,
     widthPx: s.widthPx,
@@ -53,7 +60,7 @@ export default async function PanelsPage(props: PageProps<"/o/[slug]/panels">) {
           <Card key={p.id}>
             <div className="flex flex-wrap items-start justify-between gap-4">
               <div className="min-w-0 flex-1">
-                {canManage ? (
+                {manages(p.id as string) ? (
                   <form action={renamePanel} className="flex max-w-md gap-2">
                     <input type="hidden" name="id" value={p.id} />
                     <input type="hidden" name="slug" value={slug} />
@@ -123,7 +130,7 @@ export default async function PanelsPage(props: PageProps<"/o/[slug]/panels">) {
                       {w.wiring === "chained" ? "chained with HDMI, one player" : "each screen has its own player"}
                     </p>
                   </div>
-                  {canManage && (
+                  {managesWall(w) && (
                     <div className="flex items-center gap-4">
                       <form action={deleteGroup}>
                         <input type="hidden" name="slug" value={slug} />
@@ -159,7 +166,7 @@ export default async function PanelsPage(props: PageProps<"/o/[slug]/panels">) {
                     })}
                   </div>
                 </div>
-                {canManage && (
+                {managesWall(w) && (
                   <EditGroupToggle
                     slug={slug}
                     screens={picks}
@@ -174,7 +181,7 @@ export default async function PanelsPage(props: PageProps<"/o/[slug]/panels">) {
               <p className="text-sm text-muted">No groups yet.</p>
             </Card>
           )}
-          {canManage && screens.length > 1 && (
+          {canManage && picks.length > 1 && (
             <Card>
               <h3 className="mb-3 font-semibold">New group</h3>
               <GroupEditor slug={slug} screens={picks} />

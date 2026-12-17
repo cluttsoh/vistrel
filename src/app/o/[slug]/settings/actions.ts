@@ -14,10 +14,11 @@ function back(slug: string, kind: "error" | "notice", message: string): never {
 
 export async function inviteTeammate(formData: FormData) {
   const slug = String(formData.get("slug"));
-  const { supabase, org, userId, canManage, campuses } = await loadOrg(slug);
+  const { supabase, org, userId, canManage, campuses, managePlaces } = await loadOrg(slug);
   if (!canManage) back(slug, "error", "Only owners and admins can invite people.");
   const rawCampus = String(formData.get("campus_id") ?? "");
   const campusId = campuses.some((c) => c.id === rawCampus) ? rawCampus : null;
+  if (!managePlaces.includes(campusId)) back(slug, "error", "You can invite people only to your own campus.");
   const role = String(formData.get("role"));
   if (!isOrgRole(role)) back(slug, "error", "Pick a role.");
   let email: string;
@@ -33,7 +34,13 @@ export async function inviteTeammate(formData: FormData) {
     ? await supabase.from("invitations").update({ role, campus_id: campusId, expires_at: expires }).eq("id", open.id)
     : await supabase.from("invitations").insert({ org_id: org.id, email, role, campus_id: campusId, invited_by: userId });
   if (error) {
-    back(slug, "error", error.code === "42501" ? "Admins can invite editors and contributors. Ask an owner to add owners and admins." : error.message);
+    back(
+      slug,
+      "error",
+      error.code === "42501"
+        ? "Admins can invite editors and contributors to their own campus. Ask an owner to add owners and admins."
+        : error.message,
+    );
   }
 
   // RLS accepted the invitation, so the caller may invite: now make sure the account exists.

@@ -14,9 +14,9 @@ export async function renamePanel(formData: FormData) {
   const slug = String(formData.get("slug"));
   const name = String(formData.get("friendly_name") ?? "").trim().slice(0, 60);
 
-  // RLS only lets owners/admins (or staff assisting) update their own panels.
-  const { error } = await supabase.from("panels").update({ friendly_name: name || null }).eq("id", id);
-  if (error) throw new Error("You don't have permission to rename this screen.");
+  // RLS only lets owners/admins of the screen's campus (or church-wide, or staff assisting) rename it.
+  const { data, error } = await supabase.from("panels").update({ friendly_name: name || null }).eq("id", id).select("id");
+  if (error || !data?.length) throw new Error("You don't have permission to rename this screen.");
   revalidatePath(`/o/${slug}/panels`);
   revalidatePath(`/o/${slug}`);
 }
@@ -25,11 +25,11 @@ export async function renamePanel(formData: FormData) {
 export async function sendToScreen(formData: FormData) {
   const slug = String(formData.get("slug"));
   const id = String(formData.get("id"));
-  const { supabase, org, userId, canEdit } = await loadOrg(slug);
-  if (!canEdit) throw new Error("Only editors can send to screens.");
+  const { supabase, org, userId, canPublish } = await loadOrg(slug);
   // RLS shows only this org's panels, and the id must be one of them.
-  const { data: panel } = await supabase.from("panels").select("id").eq("id", id).eq("org_id", org.id).maybeSingle();
+  const { data: panel } = await supabase.from("panels").select("id, campus_id").eq("id", id).eq("org_id", org.id).maybeSingle();
   if (!panel) throw new Error("Screen not found.");
+  if (!canPublish((panel.campus_id as string | null) ?? null)) throw new Error("Only editors for this screen's campus can send to it.");
   await queueScreenUpdate(org.id, "sent by hand", userId, [id]);
   revalidatePath(`/o/${slug}/panels/${id}`);
 }
@@ -49,7 +49,7 @@ export interface SaveGroupInput {
  * hangs in one group only.
  */
 export async function saveGroup(input: SaveGroupInput): Promise<{ id?: string; error?: string; notice?: string }> {
-  const { supabase, org, userId, canManage } = await loadOrg(input.slug);
+  const { supabase, org, userId, canManage, canManageScreen } = await loadOrg(input.slug);
   if (!canManage) return { error: "Only owners and admins can group screens." };
 
   const name = input.name.trim().slice(0, 60);
@@ -59,8 +59,14 @@ export async function saveGroup(input: SaveGroupInput): Promise<{ id?: string; e
   if (ids.length > 12) return { error: "A group holds up to 12 screens." };
   const wiring = input.wiring === "chained" ? "chained" : "separate";
 
-  const { data: panels } = await supabase.from("panels").select("id, height_px").eq("org_id", org.id).in("id", ids);
+  const { data: panels } = await supabase.from("panels").select("id, height_px, campus_id").eq("org_id", org.id).in("id", ids);
   if ((panels ?? []).length !== ids.length) return { error: "One of those screens isn't yours." };
+  // A group belongs to its screens' campus; screens from several campuses make a church-wide group.
+  const campusIds = [...new Set((panels ?? []).map((p) => (p.campus_id as string | null) ?? null))];
+  const groupCampus = campusIds.length === 1 ? campusIds[0] : null;
+  if (!campusIds.every((c) => canManageScreen(c)) || !canManageScreen(groupCampus)) {
+    return { error: "You can group only screens at your own campus." };
+  }
   const heights = new Set((panels ?? []).map((p) => p.height_px ?? 1920));
   if (heights.size > 1) return { error: "Screens side by side must be the same height." };
 
@@ -78,7 +84,7 @@ export async function saveGroup(input: SaveGroupInput): Promise<{ id?: string; e
   // panel_groups.wiring comes with the emergency migration; save without it until then.
   let notice: string | undefined;
   const write = async (withWiring: boolean) => {
-    const values = withWiring ? { name, wiring } : { name };
+    const values = { name, campus_id: groupCampus, ...(withWiring ? { wiring } : {}) };
     return input.id
       ? supabase.from("panel_groups").update(values).eq("id", input.id).eq("org_id", org.id).select("id").maybeSingle()
       : supabase.from("panel_groups").insert({ ...values, org_id: org.id }).select("id").single();
@@ -89,9 +95,16 @@ export async function saveGroup(input: SaveGroupInput): Promise<{ id?: string; e
     if (wiring === "chained") notice = "Saved. “Chained” takes effect after the pending database update is applied.";
   }
   if (res.error) {
-    return { error: res.error.code === "23505" ? "You already have a group with that name." : "The group couldn't be saved." };
+    return {
+      error:
+        res.error.code === "23505"
+          ? "You already have a group with that name."
+          : res.error.code === "42501"
+            ? "This group belongs to another campus."
+            : "The group couldn't be saved.",
+    };
   }
-  if (!res.data) return { error: "Group not found." };
+  if (!res.data) return { error: "Group not found, or it belongs to another campus." };
   const groupId = res.data.id as string;
 
   const { data: before } = await supabase.from("panel_group_members").select("panel_id, position").eq("group_id", groupId);
@@ -124,8 +137,8 @@ export async function deleteGroup(formData: FormData) {
   if (!canManage) throw new Error("Only owners and admins can change groups.");
   const { data: members } = await supabase.from("panel_group_members").select("panel_id").eq("group_id", id);
   // Plans aimed at the group go with it (foreign key cascade).
-  const { error } = await supabase.from("panel_groups").delete().eq("id", id).eq("org_id", org.id);
-  if (error) throw new Error("The group couldn't be removed.");
+  const { data: gone, error } = await supabase.from("panel_groups").delete().eq("id", id).eq("org_id", org.id).select("id");
+  if (error || !gone?.length) throw new Error("The group couldn't be removed. It may belong to another campus.");
   await queueScreenUpdate(org.id, "group removed", userId, (members ?? []).map((m) => m.panel_id as string));
   revalidatePath(`/o/${slug}/panels`);
   revalidatePath(`/o/${slug}`);
