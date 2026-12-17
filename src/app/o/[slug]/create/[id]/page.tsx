@@ -7,6 +7,10 @@ import { blankDoc, findTemplate } from "@/lib/design/templates";
 import { docPaths, type DesignDoc } from "@/lib/design/types";
 import { ownPath } from "@/lib/design/validate";
 import { loadOrg } from "@/lib/tenant";
+import { imagesConfigured } from "@/lib/ai/image";
+import { aiImagesLeft } from "@/lib/ai/usage";
+import { SOURCE_INFO, stockSource } from "@/lib/design/stock";
+import type { EditorPhoto } from "../photo-actions";
 import { Editor, type LibraryPicture } from "./editor";
 
 export const metadata = { title: "Design" };
@@ -67,15 +71,43 @@ export default async function DesignPage(props: PageProps<"/o/[slug]/create/[id]
     canOverwrite = canEdit || data.created_by === userId;
   }
 
+  // Free photos and AI backgrounds this church brought in before.
+  const aiOn = imagesConfigured();
+  const [{ data: assetRows }, aiLeft] = await Promise.all([
+    createAdminClient()
+      .from("design_assets")
+      .select("id, kind, storage_path, width_px, height_px, title, credit, credit_url")
+      .eq("org_id", org.id)
+      .eq("status", "ready")
+      .not("storage_path", "is", null)
+      .order("created_at", { ascending: false })
+      .limit(48),
+    aiOn ? aiImagesLeft(org.id) : Promise.resolve(0),
+  ]);
+
   const pictures: LibraryPicture[] = (media ?? []).map((m) => ({
     path: m.storage_path,
     title: m.title ?? "Untitled",
     width: m.width_px,
     height: m.height_px,
   }));
-  const paths = [...docPaths(doc), ...pictures.map((p) => p.path)];
+  const assetPaths = (assetRows ?? []).map((a) => a.storage_path as string);
+  const paths = [...docPaths(doc), ...pictures.map((p) => p.path), ...assetPaths];
   if (brand.logoPath) paths.push(brand.logoPath);
   const urls = Object.fromEntries(await signPaths(supabase, paths));
+  const photos: EditorPhoto[] = (assetRows ?? [])
+    .filter((a) => urls[a.storage_path as string])
+    .map((a) => ({
+      id: a.id as string,
+      kind: a.kind as "stock" | "ai",
+      path: a.storage_path as string,
+      url: urls[a.storage_path as string],
+      title: (a.title as string | null) ?? "Photo",
+      width: a.width_px as number | null,
+      height: a.height_px as number | null,
+      credit: a.credit as string | null,
+      creditUrl: a.credit_url as string | null,
+    }));
 
   // Just made by AI graphics: say so, and pass on anything to double-check.
   let aiNote: string | null = null;
@@ -105,6 +137,8 @@ export default async function DesignPage(props: PageProps<"/o/[slug]/create/[id]
       canOverwrite={canOverwrite}
       pictures={pictures}
       urls={urls}
+      photos={photos}
+      photoTools={{ stock: !!stockSource(), stockSource: stockSource() ? SOURCE_INFO[stockSource()!] : null, ai: aiOn, aiLeft }}
     />
   );
   if (wideNote) {

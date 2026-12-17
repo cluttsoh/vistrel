@@ -1,3 +1,4 @@
+import { cleanMotion } from "./motion";
 import type { DesignDoc } from "./types";
 
 const KINDS = new Set(["text", "shape", "glow", "arrow", "image", "qr", "art", "widget"]);
@@ -21,6 +22,10 @@ export function checkDoc(input: unknown, orgId: string, width: number, height: n
     if (l.kind === "image" && l.src?.type === "media" && !ownPath(l.src.path, orgId)) return { error: "A picture isn't from your library." };
   }
   if (doc.photo && !ownPath(doc.photo.path, orgId)) return { error: "The background picture isn't from your library." };
+  if (doc.photo?.credit !== undefined) doc.photo.credit = String(doc.photo.credit).slice(0, 160);
+  const motion = cleanMotion(doc.motion);
+  if (motion) doc.motion = motion;
+  else delete doc.motion;
   return { doc };
 }
 
