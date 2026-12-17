@@ -442,19 +442,88 @@ function ridge(ctx: Ctx, b: Box, points: number[], color: string) {
   ctx.fill();
 }
 
+const clampN = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, Number.isFinite(v) ? v : 1));
+
+/**
+ * Scenery: drawn art clipped to its box, with flips and soft focus. Soft
+ * focus draws small and scales up, which every browser does the same way
+ * (canvas filters aren't everywhere yet).
+ */
 function drawArt(ctx: Ctx, l: ArtLayer) {
-  const c = (i: number) => l.colors[i] ?? l.colors[l.colors.length - 1] ?? "#ffffff";
-  const rand = seeded(l.id);
   ctx.save();
   ctx.beginPath();
   ctx.rect(l.x, l.y, l.w, l.h);
   ctx.clip();
+  if (l.flipX || l.flipY) {
+    const cx = l.x + l.w / 2;
+    const cy = l.y + l.h / 2;
+    ctx.translate(cx, cy);
+    ctx.scale(l.flipX ? -1 : 1, l.flipY ? -1 : 1);
+    ctx.translate(-cx, -cy);
+  }
+  const soft = clampN(l.blur ?? 0, 0, 1);
+  const off = soft > 0.02 ? scratchCanvas(l.w, l.h, 1 / (1 + soft * 14)) : null;
+  if (off) {
+    const { canvas, ctx: o, f } = off;
+    o.scale(f, f);
+    o.translate(-l.x, -l.y);
+    drawArtBody(o, l);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = "high";
+    ctx.drawImage(canvas as CanvasImageSource, l.x, l.y, l.w, l.h);
+  } else {
+    drawArtBody(ctx, l);
+  }
+  ctx.restore();
+}
+
+function scratchCanvas(w: number, h: number, f: number): { canvas: HTMLCanvasElement | OffscreenCanvas; ctx: Ctx; f: number } | null {
+  const cw = Math.max(1, Math.round(w * f));
+  const ch = Math.max(1, Math.round(h * f));
+  let canvas: HTMLCanvasElement | OffscreenCanvas | null = null;
+  if (typeof OffscreenCanvas !== "undefined") canvas = new OffscreenCanvas(cw, ch);
+  else if (typeof document !== "undefined") {
+    canvas = document.createElement("canvas");
+    canvas.width = cw;
+    canvas.height = ch;
+  }
+  const ctx = canvas?.getContext("2d") as Ctx | null | undefined;
+  return canvas && ctx ? { canvas, ctx, f: cw / w } : null;
+}
+
+function heart(ctx: Ctx, x: number, y: number, r: number) {
+  ctx.beginPath();
+  ctx.moveTo(x, y + r * 0.35);
+  ctx.bezierCurveTo(x, y - r * 0.2, x - r, y - r * 0.25, x - r, y + r * 0.25);
+  ctx.bezierCurveTo(x - r, y + r * 0.7, x - r * 0.2, y + r * 0.95, x, y + r * 1.25);
+  ctx.bezierCurveTo(x + r * 0.2, y + r * 0.95, x + r, y + r * 0.7, x + r, y + r * 0.25);
+  ctx.bezierCurveTo(x + r, y - r * 0.25, x, y - r * 0.2, x, y + r * 0.35);
+  ctx.closePath();
+}
+
+function sparkle(ctx: Ctx, x: number, y: number, r: number) {
+  ctx.beginPath();
+  ctx.moveTo(x, y - r);
+  ctx.quadraticCurveTo(x, y, x + r, y);
+  ctx.quadraticCurveTo(x, y, x, y + r);
+  ctx.quadraticCurveTo(x, y, x - r, y);
+  ctx.quadraticCurveTo(x, y, x, y - r);
+  ctx.closePath();
+}
+
+function drawArtBody(ctx: Ctx, l: ArtLayer) {
+  const c = (i: number) => l.colors[i] ?? l.colors[l.colors.length - 1] ?? "#ffffff";
+  const pick = (r: number) => c(Math.floor(r * Math.max(1, l.colors.length)));
+  const rand = seeded(l.seed ? `${l.id}:${l.seed}` : l.id);
+  const D = clampN(l.density ?? 1, 0.3, 2.5);
+  const Z = clampN(l.scale ?? 1, 0.4, 2.5);
+  const S = Math.min(l.w, l.h);
   switch (l.art) {
     case "rays": {
       const ox = l.x + l.w * 0.5;
       const oy = l.y;
       const R = Math.hypot(l.w, l.h) * 1.1;
-      const n = 22;
+      const n = Math.max(6, Math.round(22 * D));
       ctx.fillStyle = c(0);
       for (let i = 0; i < n; i++) {
         const a0 = Math.PI * 0.08 + (i / n) * Math.PI * 0.84;
@@ -509,9 +578,9 @@ function drawArt(ctx: Ctx, l: ArtLayer) {
       break;
     }
     case "snow": {
-      const n = Math.round((l.w * l.h) / 2600);
+      const n = Math.round(((l.w * l.h) / 2600) * D);
       for (let i = 0; i < n; i++) {
-        const r = (0.6 + rand() * 2.2) * (Math.min(l.w, l.h) / 500);
+        const r = (0.6 + rand() * 2.2) * (Math.min(l.w, l.h) / 500) * Z;
         ctx.fillStyle = withAlpha(c(0), 0.25 + rand() * 0.6);
         ctx.beginPath();
         ctx.arc(l.x + rand() * l.w, l.y + rand() * l.h, r, 0, Math.PI * 2);
@@ -520,11 +589,11 @@ function drawArt(ctx: Ctx, l: ArtLayer) {
       break;
     }
     case "stars": {
-      const n = Math.round((l.w * l.h) / 9000);
+      const n = Math.round(((l.w * l.h) / 9000) * D);
       for (let i = 0; i < n; i++) {
         const x = l.x + rand() * l.w;
         const y = l.y + rand() * l.h;
-        const r = (0.5 + rand() * 1.6) * (Math.min(l.w, l.h) / 500);
+        const r = (0.5 + rand() * 1.6) * (Math.min(l.w, l.h) / 500) * Z;
         ctx.fillStyle = withAlpha(c(0), 0.35 + rand() * 0.6);
         ctx.beginPath();
         ctx.arc(x, y, r, 0, Math.PI * 2);
@@ -559,13 +628,13 @@ function drawArt(ctx: Ctx, l: ArtLayer) {
       break;
     }
     case "dots": {
-      const step = Math.min(l.w, l.h) / 14;
+      const step = Math.min(l.w, l.h) / (14 * D);
       for (let y = l.y + step / 2; y < l.y + l.h; y += step) {
         for (let x = l.x + step / 2; x < l.x + l.w; x += step) {
           const t = (y - l.y) / l.h;
           ctx.fillStyle = withAlpha(c(0), 0.5 * (1 - t));
           ctx.beginPath();
-          ctx.arc(x, y, step * 0.12 * (1 - t * 0.7), 0, Math.PI * 2);
+          ctx.arc(x, y, step * 0.12 * Z * (1 - t * 0.7), 0, Math.PI * 2);
           ctx.fill();
         }
       }
@@ -573,8 +642,8 @@ function drawArt(ctx: Ctx, l: ArtLayer) {
     }
     case "bokeh": {
       // Soft out-of-focus lights, like a lit room behind the lens.
-      const n = Math.max(6, Math.round((l.w * l.h) / 95000));
-      const s = Math.min(l.w, l.h);
+      const n = Math.max(3, Math.round(((l.w * l.h) / 95000) * D));
+      const s = Math.min(l.w, l.h) * Z;
       for (let i = 0; i < n; i++) {
         const x = l.x + rand() * l.w;
         const y = l.y + rand() * l.h;
@@ -642,7 +711,7 @@ function drawArt(ctx: Ctx, l: ArtLayer) {
     }
     case "blossom": {
       // A flowering branch reaching in from the top corners.
-      const s = Math.min(l.w, l.h * 3.6) / 1080;
+      const s = (Math.min(l.w, l.h * 3.6) / 1080) * Z;
       const branch = (x0: number, y0: number, dir: number) => {
         ctx.strokeStyle = c(0);
         ctx.lineCap = "round";
@@ -733,8 +802,313 @@ function drawArt(ctx: Ctx, l: ArtLayer) {
       ctx.shadowBlur = 0;
       break;
     }
+    case "confetti": {
+      const n = Math.round(((l.w * l.h) / 14000) * D);
+      for (let i = 0; i < n; i++) {
+        const x = l.x + rand() * l.w;
+        const y = l.y + rand() * l.h;
+        const r = S * (0.006 + rand() * 0.01) * Z;
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.rotate(rand() * Math.PI);
+        ctx.fillStyle = withAlpha(pick(rand()), 0.75 + rand() * 0.25);
+        const shape = rand();
+        if (shape < 0.45) ctx.fillRect(-r, -r * 0.45, r * 2, r * 0.9);
+        else if (shape < 0.8) {
+          ctx.beginPath();
+          ctx.arc(0, 0, r * 0.7, 0, Math.PI * 2);
+          ctx.fill();
+        } else {
+          ctx.strokeStyle = ctx.fillStyle;
+          ctx.lineWidth = r * 0.45;
+          ctx.lineCap = "round";
+          ctx.beginPath();
+          ctx.moveTo(-r * 1.4, 0);
+          ctx.bezierCurveTo(-r * 0.5, -r, r * 0.5, r, r * 1.4, 0);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+      break;
+    }
+    case "watercolor": {
+      // Soft washes of colour that bleed into each other.
+      const n = Math.round(9 * D);
+      for (let i = 0; i < n; i++) {
+        const x = l.x + rand() * l.w;
+        const y = l.y + rand() * l.h;
+        const r = S * (0.25 + rand() * 0.35) * Z;
+        const col = pick(rand());
+        for (let k = 0; k < 4; k++) {
+          const jx = x + (rand() - 0.5) * r * 0.4;
+          const jy = y + (rand() - 0.5) * r * 0.4;
+          const rr = r * (0.6 + rand() * 0.5);
+          const g = ctx.createRadialGradient(jx, jy, 0, jx, jy, rr);
+          g.addColorStop(0, withAlpha(col, 0.16));
+          g.addColorStop(0.6, withAlpha(col, 0.1));
+          g.addColorStop(0.9, withAlpha(col, 0.14));
+          g.addColorStop(1, withAlpha(col, 0));
+          ctx.fillStyle = g;
+          ctx.beginPath();
+          ctx.ellipse(jx, jy, rr, rr * (0.75 + rand() * 0.4), rand() * Math.PI, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+      break;
+    }
+    case "florals": {
+      // Clusters of simple flowers and leaves in the corners.
+      const flower = (x: number, y: number, r: number, col: string) => {
+        const petals = 5 + Math.floor(rand() * 3);
+        const turn = rand() * Math.PI;
+        for (let p = 0; p < petals; p++) {
+          const a = turn + (p / petals) * Math.PI * 2;
+          ctx.fillStyle = withAlpha(col, 0.92);
+          ctx.beginPath();
+          ctx.ellipse(x + Math.cos(a) * r * 0.55, y + Math.sin(a) * r * 0.55, r * 0.55, r * 0.32, a, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.fillStyle = c(3);
+        ctx.beginPath();
+        ctx.arc(x, y, r * 0.24, 0, Math.PI * 2);
+        ctx.fill();
+      };
+      const leaf = (x: number, y: number, r: number, a: number) => {
+        ctx.fillStyle = withAlpha(c(2), 0.9);
+        ctx.beginPath();
+        ctx.ellipse(x + Math.cos(a) * r, y + Math.sin(a) * r, r, r * 0.38, a, 0, Math.PI * 2);
+        ctx.fill();
+      };
+      const cluster = (cx: number, cy: number) => {
+        const n = Math.round(7 * D);
+        for (let i = 0; i < n * 1.4; i++) leaf(cx + (rand() - 0.5) * S * 0.4 * Z, cy + (rand() - 0.5) * S * 0.4 * Z, S * 0.05 * Z, rand() * Math.PI * 2);
+        for (let i = 0; i < n; i++) {
+          flower(cx + (rand() - 0.5) * S * 0.36 * Z, cy + (rand() - 0.5) * S * 0.36 * Z, S * (0.035 + rand() * 0.04) * Z, c(rand() < 0.5 ? 0 : 1));
+        }
+      };
+      cluster(l.x + S * 0.08, l.y + S * 0.08);
+      cluster(l.x + l.w - S * 0.08, l.y + l.h - S * 0.08);
+      break;
+    }
+    case "leaves": {
+      const n = Math.round(((l.w * l.h) / 60000) * D);
+      for (let i = 0; i < n; i++) {
+        const x = l.x + rand() * l.w;
+        const y = l.y + rand() * l.h;
+        const r = S * (0.02 + rand() * 0.025) * Z;
+        const a = rand() * Math.PI * 2;
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.rotate(a);
+        ctx.fillStyle = withAlpha(pick(rand()), 0.85);
+        ctx.beginPath();
+        ctx.moveTo(-r * 1.6, 0);
+        ctx.quadraticCurveTo(0, -r, r * 1.6, 0);
+        ctx.quadraticCurveTo(0, r, -r * 1.6, 0);
+        ctx.fill();
+        ctx.strokeStyle = "rgba(0,0,0,0.18)";
+        ctx.lineWidth = Math.max(1, r * 0.08);
+        ctx.beginPath();
+        ctx.moveTo(-r * 1.9, 0);
+        ctx.lineTo(r * 1.4, 0);
+        ctx.stroke();
+        ctx.restore();
+      }
+      break;
+    }
+    case "hearts": {
+      const n = Math.round(((l.w * l.h) / 45000) * D);
+      for (let i = 0; i < n; i++) {
+        const r = S * (0.012 + rand() * 0.028) * Z;
+        ctx.save();
+        ctx.translate(l.x + rand() * l.w, l.y + rand() * l.h);
+        ctx.rotate((rand() - 0.5) * 0.8);
+        ctx.fillStyle = withAlpha(pick(rand()), 0.35 + rand() * 0.55);
+        heart(ctx, 0, -r * 0.5, r);
+        ctx.fill();
+        ctx.restore();
+      }
+      break;
+    }
+    case "geometric": {
+      // Low-poly facets in close shades.
+      const cols = Math.max(3, Math.round(6 / Z));
+      const cell = l.w / cols;
+      const rows = Math.ceil(l.h / cell) + 1;
+      const pts: [number, number][][] = [];
+      for (let r = 0; r <= rows; r++) {
+        pts.push([]);
+        for (let q = 0; q <= cols; q++) {
+          const edge = q === 0 || q === cols;
+          pts[r].push([l.x + q * cell + (edge ? 0 : (rand() - 0.5) * cell * 0.6), l.y + r * cell + (rand() - 0.5) * cell * 0.6]);
+        }
+      }
+      for (let r = 0; r < rows; r++) {
+        for (let q = 0; q < cols; q++) {
+          const [a, b, d, e] = [pts[r][q], pts[r][q + 1], pts[r + 1][q], pts[r + 1][q + 1]];
+          for (const tri of [[a, b, e], [a, e, d]] as [number, number][][]) {
+            ctx.fillStyle = withAlpha(pick(rand()), 0.18 + rand() * 0.3 * D);
+            ctx.beginPath();
+            ctx.moveTo(tri[0][0], tri[0][1]);
+            ctx.lineTo(tri[1][0], tri[1][1]);
+            ctx.lineTo(tri[2][0], tri[2][1]);
+            ctx.closePath();
+            ctx.fill();
+          }
+        }
+      }
+      break;
+    }
+    case "ribbons": {
+      // Flowing lines that sweep across.
+      const n = Math.round(5 * D);
+      for (let k = 0; k < n; k++) {
+        const y0 = l.y + l.h * (0.25 + rand() * 0.5);
+        const amp = l.h * (0.12 + rand() * 0.18);
+        const ph = rand() * Math.PI * 2;
+        ctx.strokeStyle = withAlpha(pick(rand()), 0.35 + rand() * 0.45);
+        ctx.lineWidth = S * (0.004 + rand() * 0.012) * Z;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        for (let i = 0; i <= 80; i++) {
+          const t = i / 80;
+          const x = l.x + t * l.w;
+          const y = y0 + Math.sin(t * Math.PI * 1.4 + ph) * amp + Math.sin(t * Math.PI * 3.1 + ph * 2) * amp * 0.25;
+          if (i === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+      }
+      break;
+    }
+    case "rings": {
+      // Thin halos spreading from a point, like ripples or a soft spotlight.
+      const cx = l.x + l.w * 0.5;
+      const cy = l.y + l.h * 0.38;
+      const n = Math.round(9 * D);
+      const step = (Math.hypot(l.w, l.h) / 2 / n) * Z;
+      for (let i = 1; i <= n; i++) {
+        ctx.strokeStyle = withAlpha(c(i % Math.max(1, l.colors.length)), 0.5 * (1 - i / (n + 1)));
+        ctx.lineWidth = Math.max(1, S * 0.004);
+        ctx.beginPath();
+        ctx.arc(cx, cy, step * i, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      break;
+    }
+    case "sparkles": {
+      const n = Math.round(((l.w * l.h) / 40000) * D);
+      for (let i = 0; i < n; i++) {
+        const x = l.x + rand() * l.w;
+        const y = l.y + rand() * l.h;
+        const r = S * (0.008 + rand() * 0.03) * Z;
+        const col = pick(rand());
+        const g = ctx.createRadialGradient(x, y, 0, x, y, r * 1.8);
+        g.addColorStop(0, withAlpha(col, 0.45));
+        g.addColorStop(1, withAlpha(col, 0));
+        ctx.fillStyle = g;
+        ctx.fillRect(x - r * 2, y - r * 2, r * 4, r * 4);
+        ctx.fillStyle = withAlpha(col, 0.9);
+        sparkle(ctx, x, y, r);
+        ctx.fill();
+      }
+      break;
+    }
+    case "clouds": {
+      const n = Math.round(5 * D);
+      for (let k = 0; k < n; k++) {
+        const cx = l.x + rand() * l.w;
+        const cy = l.y + l.h * (0.15 + rand() * 0.7);
+        const w = S * (0.25 + rand() * 0.25) * Z;
+        const col = pick(rand());
+        for (let p = 0; p < 7; p++) {
+          const px = cx + (rand() - 0.5) * w;
+          const py = cy + (rand() - 0.6) * w * 0.25;
+          const r = w * (0.18 + rand() * 0.16);
+          const g = ctx.createRadialGradient(px, py, 0, px, py, r);
+          g.addColorStop(0, withAlpha(col, 0.55));
+          g.addColorStop(0.7, withAlpha(col, 0.35));
+          g.addColorStop(1, withAlpha(col, 0));
+          ctx.fillStyle = g;
+          ctx.beginPath();
+          ctx.arc(px, py, r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+      break;
+    }
+    case "sunburst": {
+      const cx = l.x + l.w / 2;
+      const cy = l.y + l.h / 2;
+      const R = Math.hypot(l.w, l.h);
+      const n = Math.max(8, Math.round(28 * D));
+      ctx.fillStyle = c(0);
+      for (let i = 0; i < n; i += 2) {
+        const a0 = (i / n) * Math.PI * 2;
+        const a1 = ((i + 1) / n) * Math.PI * 2;
+        ctx.beginPath();
+        ctx.moveTo(cx, cy);
+        ctx.arc(cx, cy, R, a0, a1);
+        ctx.closePath();
+        ctx.fill();
+      }
+      const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, S * 0.5 * Z);
+      g.addColorStop(0, withAlpha(c(1), 0.55));
+      g.addColorStop(1, withAlpha(c(1), 0));
+      ctx.fillStyle = g;
+      ctx.fillRect(l.x, l.y, l.w, l.h);
+      break;
+    }
+    case "fireworks": {
+      const n = Math.max(1, Math.round(4 * D));
+      for (let k = 0; k < n; k++) {
+        const cx = l.x + l.w * (0.15 + rand() * 0.7);
+        const cy = l.y + l.h * (0.15 + rand() * 0.55);
+        const R = S * (0.12 + rand() * 0.12) * Z;
+        const col = pick(rand());
+        const rays = 28 + Math.floor(rand() * 16);
+        ctx.lineCap = "round";
+        for (let i = 0; i < rays; i++) {
+          const a = (i / rays) * Math.PI * 2 + rand() * 0.1;
+          const r0 = R * (0.2 + rand() * 0.15);
+          const r1 = R * (0.75 + rand() * 0.25);
+          const g = ctx.createLinearGradient(cx + Math.cos(a) * r0, cy + Math.sin(a) * r0, cx + Math.cos(a) * r1, cy + Math.sin(a) * r1);
+          g.addColorStop(0, withAlpha(col, 0));
+          g.addColorStop(1, withAlpha(col, 0.95));
+          ctx.strokeStyle = g;
+          ctx.lineWidth = Math.max(1, S * 0.004 * Z);
+          ctx.beginPath();
+          ctx.moveTo(cx + Math.cos(a) * r0, cy + Math.sin(a) * r0);
+          ctx.lineTo(cx + Math.cos(a) * r1, cy + Math.sin(a) * r1);
+          ctx.stroke();
+          ctx.fillStyle = withAlpha("#FFFFFF", 0.9);
+          ctx.beginPath();
+          ctx.arc(cx + Math.cos(a) * r1, cy + Math.sin(a) * r1, Math.max(1, S * 0.003 * Z), 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+      break;
+    }
+    case "brush": {
+      // A painted swash, good behind a headline.
+      const y0 = l.y + l.h * 0.5;
+      const th = l.h * 0.5 * Z;
+      const passes = Math.round(26 * D);
+      for (let i = 0; i < passes; i++) {
+        const off = (rand() - 0.5) * th;
+        ctx.strokeStyle = withAlpha(c(0), 0.08 + rand() * 0.12);
+        ctx.lineWidth = th * (0.12 + rand() * 0.2);
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        const x0 = l.x + l.w * (0.02 + rand() * 0.05);
+        const x1 = l.x + l.w * (0.93 + rand() * 0.05);
+        ctx.moveTo(x0, y0 + off + th * 0.08);
+        ctx.bezierCurveTo(l.x + l.w * 0.35, y0 + off - th * 0.12, l.x + l.w * 0.65, y0 + off + th * 0.1, x1, y0 + off - th * 0.06);
+        ctx.stroke();
+      }
+      break;
+    }
   }
-  ctx.restore();
 }
 
 // ---------------------------------------------------------------------------

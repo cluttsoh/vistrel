@@ -8,6 +8,7 @@ import { Button, Notice } from "@/components/ui";
 import { md5Of } from "@/lib/content/md5";
 import { darken, lighten, mix } from "@/lib/design/color";
 import { layerBox, renderDoc, type Box } from "@/lib/design/render";
+import { placeBox, SCENERY, SCENERY_GROUPS, sceneryItem, type SceneryGroup } from "@/lib/design/scenery";
 import { makeWidget, platePresets } from "@/lib/design/widget-presets";
 import { weatherKey, wallToInstant, type WeatherNow } from "@/lib/design/widgets";
 import {
@@ -519,32 +520,8 @@ export function Editor({ slug, orgId, timeZone, brand, initialDoc, initialName, 
       setSelected(layers[1].id);
     },
     art: (art: ArtLayer["art"]) => {
-      const colors: Record<ArtLayer["art"], string[]> = {
-        mountains: ["#2B2F33", "#1E2226", "#141619"],
-        hills: [darken(brand.primary, 0.35), darken(brand.primary, 0.5), darken(brand.primary, 0.65)],
-        waves: ["rgba(120,210,235,0.35)", "rgba(40,140,190,0.45)", "rgba(15,90,140,0.6)", "rgba(8,50,90,0.85)"],
-        rays: ["rgba(255,255,255,0.08)"],
-        snow: ["#FFFFFF"],
-        stars: ["#FFF3DC"],
-        candle: ["#FFF8EA", "#FFA733"],
-        cross: [brand.light],
-        dots: [lighten(brand.secondary, 0.3)],
-        hazard: ["rgba(255,184,35,0.9)"],
-        bokeh: ["#FFD08A", "#FFB45A", "#FFF1D0"],
-        garland: ["#1F4A32", "#2E6B45", "#FFC46B"],
-        blossom: ["#5A3A2A", "#FBE3EA", "#F2C14E"],
-      };
-      const tall = art === "candle" || art === "cross";
-      const box = tall
-        ? centred(art === "candle" ? 460 * k : 160 * k, art === "candle" ? 700 * k : 300 * k)
-        : art === "hazard"
-          ? { x: 0, y: H - 80 * k, w: W, h: 80 * k }
-          : art === "garland"
-          ? { x: 0, y: 0, w: W, h: H * 0.2 }
-          : art === "rays" || art === "snow" || art === "stars" || art === "bokeh" || art === "blossom"
-          ? { x: 0, y: 0, w: W, h: H }
-          : { x: 0, y: H * 0.6, w: W, h: H * 0.4 };
-      addLayer({ id: newId(), kind: "art", name: art[0].toUpperCase() + art.slice(1), art, colors: colors[art], ...box });
+      const item = sceneryItem(art);
+      addLayer({ id: newId(), kind: "art", name: item.label, art, colors: item.colors(brand), ...placeBox(item.place, W, H, art) });
     },
     picture: (p: LibraryPicture) => {
       const ar = p.width && p.height ? p.height / p.width : 0.75;
@@ -676,6 +653,7 @@ export function Editor({ slug, orgId, timeZone, brand, initialDoc, initialName, 
   // ---- selection overlay -------------------------------------------------
   const selBox = layer ? boxOf(layer) : null;
   const presets = useMemo(() => backgroundPresets(brand), [brand]);
+  const [sceneryOpen, setSceneryOpen] = useState(false);
   const swatches = useMemo(
     () => [...new Set([brand.light, brand.dark, brand.primary, brand.secondary, brand.accent, "#FFFFFF", "#000000"].map((c) => c.toUpperCase()))],
     [brand],
@@ -748,29 +726,14 @@ export function Editor({ slug, orgId, timeZone, brand, initialDoc, initialName, 
               <Tool onClick={() => add.widget("weather")}>Weather</Tool>
               <Tool onClick={add.qrCard}>QR card</Tool>
             </div>
-            <label className="mt-3 block text-xs text-muted">
+            <button
+              type="button"
+              onClick={() => setSceneryOpen(true)}
+              className="mt-4 flex min-h-11 w-full items-center justify-between rounded-lg border border-line bg-midnight-3 px-3 text-sm font-medium text-snow hover:border-cloud"
+            >
               Scenery
-              <select
-                className="mt-1 min-h-10 w-full rounded-lg border border-line bg-midnight px-2 text-sm text-snow"
-                value=""
-                onChange={(e) => e.target.value && add.art(e.target.value as ArtLayer["art"])}
-              >
-                <option value="">Add scenery…</option>
-                <option value="mountains">Mountains</option>
-                <option value="hills">Rolling hills</option>
-                <option value="waves">Water</option>
-                <option value="rays">Light rays</option>
-                <option value="stars">Stars</option>
-                <option value="snow">Snow</option>
-                <option value="candle">Candle</option>
-                <option value="cross">Cross</option>
-                <option value="dots">Dot pattern</option>
-                <option value="hazard">Warning stripes</option>
-                <option value="bokeh">Soft lights</option>
-                <option value="garland">Evergreen garland</option>
-                <option value="blossom">Spring blossoms</option>
-              </select>
-            </label>
+              <span className="text-xs font-normal text-muted">{SCENERY.length} looks ›</span>
+            </button>
           </Panel>
           <Panel title="Layers">
             <ol className="max-h-80 space-y-1 overflow-y-auto">
@@ -867,6 +830,7 @@ export function Editor({ slug, orgId, timeZone, brand, initialDoc, initialName, 
               onPickPicture={() => setPicker("layer")}
               timeZone={timeZone}
               now={now}
+              size={{ W, H }}
             />
           ) : (
             <Panel title="Background">
@@ -895,6 +859,18 @@ export function Editor({ slug, orgId, timeZone, brand, initialDoc, initialName, 
         </aside>
       </div>
 
+      {sceneryOpen && (
+        <SceneryPicker
+          brand={brand}
+          background={doc.background}
+          ratio={H / W}
+          onClose={() => setSceneryOpen(false)}
+          onPick={(art) => {
+            add.art(art);
+            setSceneryOpen(false);
+          }}
+        />
+      )}
       {picker && (
         <PicturePicker
           pictures={pictures}
@@ -949,6 +925,17 @@ function Range({ label, min, max, step, value, onChange, format }: { label: stri
       <input type="range" min={min} max={max} step={step} value={value} onChange={(e) => onChange(Number(e.target.value))} className="mt-1 w-full accent-cloud" />
     </label>
   );
+}
+
+/** A new colour that keeps the old one's see-through amount (scenery like light rays is faint on purpose). */
+function keepAlpha(old: string, next: string): string {
+  const m = old.match(/rgba\(([^)]+)\)/);
+  if (!m) return next;
+  const a = Number(m[1].split(",")[3]);
+  if (!Number.isFinite(a) || a >= 1) return next;
+  const hex = toHex(next).slice(1);
+  const [r, g, b] = [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16));
+  return `rgba(${r},${g},${b},${a})`;
 }
 
 function toHex(c: string): string {
@@ -1072,9 +1059,11 @@ interface InspectorProps {
   onPickPicture: () => void;
   timeZone: string;
   now: Date;
+  /** The design's size, for quick placement. */
+  size: { W: number; H: number };
 }
 
-function LayerInspector({ layer: l, brand, swatches, update, onDelete, onDuplicate, onForward, onBack, onPickPicture, timeZone, now }: InspectorProps) {
+function LayerInspector({ layer: l, brand, swatches, update, onDelete, onDuplicate, onForward, onBack, onPickPicture, timeZone, now, size }: InspectorProps) {
   const widgetTitle = l.kind === "widget" ? { clock: "Clock", countdown: "Countdown", weather: "Weather" }[l.widget] : "";
   const title = { text: "Text", shape: "Shape", glow: "Glow", arrow: "Arrow", image: l.kind === "image" && l.src.type === "logo" ? "Logo" : "Picture", qr: "QR code", art: "Scenery", widget: widgetTitle }[l.kind];
   return (
@@ -1165,19 +1154,7 @@ function LayerInspector({ layer: l, brand, swatches, update, onDelete, onDuplica
           </>
         )}
 
-        {l.kind === "art" && (
-          <div className="space-y-3">
-            {l.colors.map((c, i) => (
-              <ColorField
-                key={i}
-                label={l.colors.length > 1 ? `Colour ${i + 1}` : "Colour"}
-                value={c}
-                swatches={swatches}
-                onChange={(v) => update({ colors: l.colors.map((x, j) => (j === i ? v : x)) })}
-              />
-            ))}
-          </div>
-        )}
+        {l.kind === "art" && <SceneryControls l={l} brand={brand} swatches={swatches} update={update} size={size} />}
 
         <div className="space-y-3 border-t border-line pt-4">
           <Range label="See-through" min={0.05} max={1} step={0.05} value={l.opacity ?? 1} onChange={(v) => update({ opacity: v }, "opacity")} format={(v) => `${Math.round(v * 100)}%`} />
@@ -1389,6 +1366,168 @@ function TextControls({ l, swatches, update }: { l: TextLayer; swatches: string[
       <Range label="Letter spacing" min={-0.05} max={0.5} step={0.01} value={l.letterSpacing ?? 0} onChange={(v) => update({ letterSpacing: v }, "ls")} format={(v) => v.toFixed(2)} />
       <Range label="Line spacing" min={0.7} max={2} step={0.02} value={l.lineHeight} onChange={(v) => update({ lineHeight: v }, "lh")} format={(v) => v.toFixed(2)} />
     </>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Scenery
+// ---------------------------------------------------------------------------
+
+/** A small live preview of one scenery piece on the design's own background. */
+function SceneryThumb({ art, brand, background, ratio }: { art: ArtLayer["art"]; brand: Brand; background: Paint; ratio: number }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  const w = 216;
+  const h = Math.round(Math.min(2, Math.max(0.5, ratio)) * w);
+  useEffect(() => {
+    const ctx = ref.current?.getContext("2d");
+    if (!ctx) return;
+    // Drawn at poster size and scaled down, so scattered pieces look as they will.
+    const item = sceneryItem(art);
+    const DW = 1080;
+    const DH = Math.round((DW * h) / w);
+    const layer: ArtLayer = { id: `preview-${art}`, kind: "art", art, colors: item.colors(brand), ...placeBox(item.place, DW, DH, art) };
+    const doc: DesignDoc = { version: 1, width: DW, height: DH, background, layers: [layer] };
+    renderDoc(ctx, doc, { images: new Map(), brand }, { scale: w / DW });
+  }, [art, brand, background, w, h]);
+  return <canvas ref={ref} width={w} height={h} className="block h-auto w-full rounded-md" aria-hidden />;
+}
+
+function SceneryPicker({ brand, background, ratio, onClose, onPick }: { brand: Brand; background: Paint; ratio: number; onClose: () => void; onPick: (art: ArtLayer["art"]) => void }) {
+  const [group, setGroup] = useState<SceneryGroup | "All">("All");
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+  const shown = SCENERY.filter((s) => group === "All" || s.group === group);
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4" role="dialog" aria-modal="true" aria-label="Add scenery" onClick={onClose}>
+      <div className="max-h-[88vh] w-full max-w-4xl overflow-y-auto rounded-2xl border border-line bg-midnight-2 p-5" onClick={(e) => e.stopPropagation()}>
+        <div className="mb-1 flex items-center justify-between">
+          <h2 className="text-lg font-semibold">Add scenery</h2>
+          <Button variant="ghost" onClick={onClose}>Close</Button>
+        </div>
+        <p className="mb-3 text-sm text-muted">Shown on your background. After adding, change its colours, amount, size and softness on the right.</p>
+        <div role="tablist" aria-label="Scenery groups" className="mb-4 flex flex-wrap gap-1.5">
+          {(["All", ...SCENERY_GROUPS] as const).map((g) => (
+            <button
+              key={g}
+              role="tab"
+              aria-selected={group === g}
+              onClick={() => setGroup(g)}
+              className={`min-h-9 rounded-full border px-3 text-sm ${group === g ? "border-cloud bg-cloud/15 font-semibold text-snow" : "border-line text-silver hover:border-cloud"}`}
+            >
+              {g}
+            </button>
+          ))}
+        </div>
+        <ul className="grid grid-cols-3 gap-3 sm:grid-cols-4 lg:grid-cols-6">
+          {shown.map((s) => (
+            <li key={s.art}>
+              <button onClick={() => onPick(s.art)} className="block w-full overflow-hidden rounded-lg p-1 text-left ring-1 ring-line hover:ring-2 hover:ring-cloud" aria-label={`Add ${s.label}`}>
+                <SceneryThumb art={s.art} brand={brand} background={background} ratio={ratio} />
+                <span className="block truncate px-1 pt-1.5 pb-0.5 text-xs font-medium">{s.label}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </div>
+  );
+}
+
+const SCENERY_MOODS: { name: string; colors: (b: Brand) => string[] }[] = [
+  { name: "Your colours", colors: (b) => [b.primary, b.secondary, b.accent, b.light] },
+  { name: "Warm gold", colors: () => ["#FFD08A", "#F5A65B", "#FFF1D0", "#E9B949"] },
+  { name: "Soft pink", colors: () => ["#F9A8C4", "#FFD6E2", "#FFFFFF", "#E879A6"] },
+  { name: "Lavender", colors: () => ["#C4B5FD", "#E9D5FF", "#FFFFFF", "#8B5CF6"] },
+  { name: "Fresh green", colors: () => ["#86C67C", "#C9E7B8", "#FFFFFF", "#3E8E5A"] },
+  { name: "Ocean", colors: () => ["#7DD3FC", "#38BDF8", "#E0F2FE", "#0E7490"] },
+  { name: "White", colors: () => ["#FFFFFF", "#F5F7FA", "#E6E8EF", "#FFFFFF"] },
+  { name: "Party", colors: () => ["#FF5FA2", "#FFC93C", "#3BC9DB", "#7B61FF"] },
+];
+
+function SceneryControls({ l, brand, swatches, update, size }: { l: ArtLayer; brand: Brand; swatches: string[]; update: InspectorProps["update"]; size: { W: number; H: number } }) {
+  const item = sceneryItem(l.art);
+  return (
+    <div className="space-y-4">
+      <div className="text-xs text-muted">
+        <span>Colour mood</span>
+        <div className="mt-1 grid grid-cols-4 gap-1.5">
+          {SCENERY_MOODS.map((m) => {
+            const cols = m.colors(brand);
+            return (
+              <button
+                key={m.name}
+                title={m.name}
+                aria-label={`${m.name} colours`}
+                onClick={() => update({ colors: l.colors.map((old, i) => keepAlpha(old, cols[i % cols.length])) })}
+                className="flex h-8 overflow-hidden rounded-md ring-1 ring-line hover:ring-cloud"
+              >
+                {cols.slice(0, 4).map((c, i) => <span key={i} className="flex-1" style={{ background: c }} />)}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+      {l.colors.map((c, i) => (
+        <ColorField
+          key={i}
+          label={l.colors.length > 1 ? `Colour ${i + 1}` : "Colour"}
+          value={toHex(c).toUpperCase()}
+          swatches={swatches}
+          onChange={(v) => update({ colors: l.colors.map((x, j) => (j === i ? keepAlpha(x, v) : x)) })}
+        />
+      ))}
+      {item.scatter && <Range label="Amount" min={0.3} max={2.5} step={0.1} value={l.density ?? 1} onChange={(v) => update({ density: v }, "density")} format={(v) => `${Math.round(v * 100)}%`} />}
+      <Range label="Size of pieces" min={0.4} max={2.5} step={0.1} value={l.scale ?? 1} onChange={(v) => update({ scale: v }, "scale")} format={(v) => `${Math.round(v * 100)}%`} />
+      <Range label="Softness (blur)" min={0} max={1} step={0.05} value={l.blur ?? 0} onChange={(v) => update({ blur: v }, "blur")} format={(v) => `${Math.round(v * 100)}%`} />
+      <div className="flex flex-wrap items-end gap-2">
+        <Seg
+          label="Flip"
+          value={`${l.flipX ? "x" : ""}${l.flipY ? "y" : ""}` || "none"}
+          onChange={(v) => update({ flipX: v === "x" || v === "xy", flipY: v === "y" || v === "xy" })}
+          options={[{ value: "none", label: "None" }, { value: "x", label: "↔" , title: "Mirror" }, { value: "y", label: "↕", title: "Upside down" }, { value: "xy", label: "Both" }]}
+        />
+        {item.scatter && (
+          <button
+            type="button"
+            onClick={() => update({ seed: ((l.seed ?? 0) % 9999) + 1 })}
+            className="min-h-9 rounded-md border border-line px-2 text-xs text-silver hover:border-cloud"
+          >
+            ⟳ Shuffle
+          </button>
+        )}
+      </div>
+      <PlaceButtons l={l} update={update} size={size} />
+    </div>
+  );
+}
+
+/** Quick placement: whole design, top, bottom, left or right half. */
+function PlaceButtons({ l, update, size: { W, H } }: { l: ArtLayer; update: InspectorProps["update"]; size: { W: number; H: number } }) {
+  const opts = [
+    { value: "full", label: "Whole" },
+    { value: "top", label: "Top" },
+    { value: "bottom", label: "Bottom" },
+    { value: "left", label: "Left" },
+    { value: "right", label: "Right" },
+  ] as const;
+  return (
+    <div className="text-xs text-muted">
+      <span>Place</span>
+      <div className="mt-1 flex flex-wrap gap-1">
+        {opts.map((o) => (
+          <button
+            key={o.value}
+            onClick={() => update(placeBox(o.value, W, H, l.art))}
+            className="min-h-9 rounded-md border border-line px-2 text-xs text-silver hover:border-cloud"
+          >
+            {o.label}
+          </button>
+        ))}
+      </div>
+    </div>
   );
 }
 
