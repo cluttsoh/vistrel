@@ -119,24 +119,99 @@ function paintCss(p: Paint): string {
   return `radial-gradient(circle at ${Math.round(p.cx * 100)}% ${Math.round(p.cy * 100)}%, ${stops})`;
 }
 
-function backgroundPresets(b: Brand): { name: string; paint: Paint }[] {
+type PresetGroup = "Your colours" | "Soft & pastel" | "Pinks & purples" | "Warm" | "Bright" | "Cool & calm" | "Dark" | "Seasons";
+const PRESET_GROUPS: PresetGroup[] = ["Your colours", "Soft & pastel", "Pinks & purples", "Warm", "Bright", "Cool & calm", "Dark", "Seasons"];
+
+function backgroundPresets(b: Brand): { name: string; group: PresetGroup; paint: Paint }[] {
   const lin = (angle: number, ...c: string[]): Paint => ({ kind: "linear", angle, stops: c.map((color, i) => ({ at: i / (c.length - 1), color })) });
   const rad = (cx: number, cy: number, r: number, ...c: string[]): Paint => ({ kind: "radial", cx, cy, r, stops: c.map((color, i) => ({ at: i / (c.length - 1), color })) });
+  const solid = (color: string): Paint => ({ kind: "solid", color });
   return [
-    { name: "Brand deep", paint: lin(180, darken(b.primary, 0.35), darken(b.primary, 0.6), b.dark) },
-    { name: "Warm glow", paint: rad(0.5, 0, 1.25, mix(b.secondary, "#8A5E34", 0.4), darken(b.secondary, 0.6), darken(b.secondary, 0.88)) },
-    { name: "Brand light", paint: lin(180, lighten(b.primary, 0.85), lighten(b.secondary, 0.75)) },
-    { name: "Sunrise", paint: lin(180, "#FCE6C4", "#F0B676", "#B5643A", "#3E2419") },
-    { name: "Candlelight", paint: rad(0.5, 1, 1.2, "#3B2A1A", "#16213A", "#070B16") },
-    { name: "Dusk", paint: lin(180, "#1A2430", "#3A3A3E", "#C9773F", "#F2B465", "#1B1715") },
-    { name: "Winter sky", paint: lin(180, "#DCEEF7", "#9CC7E0", "#3E6F93", "#183650") },
-    { name: "Evergreen", paint: rad(0.5, 0.3, 1.1, "#1F5A48", "#123629", "#0A1F18") },
-    { name: "Ember", paint: lin(180, "#3A1A10", "#6E2E15", "#2A1008") },
-    { name: "Ocean", paint: lin(180, "#0D3B5E", "#0F5C86", "#062338") },
-    { name: "Midnight", paint: lin(165, "#111827", "#0A0F1A") },
-    { name: "Cream", paint: lin(180, "#FFF8EC", "#F3E3C8") },
+    // Built from the church's brand kit.
+    { group: "Your colours", name: "Brand deep", paint: lin(180, darken(b.primary, 0.35), darken(b.primary, 0.6), b.dark) },
+    { group: "Your colours", name: "Brand glow", paint: rad(0.5, 0, 1.25, mix(b.secondary, "#8A5E34", 0.4), darken(b.secondary, 0.6), darken(b.secondary, 0.88)) },
+    { group: "Your colours", name: "Brand light", paint: lin(180, lighten(b.primary, 0.85), lighten(b.secondary, 0.75)) },
+    { group: "Your colours", name: "Brand blend", paint: lin(160, b.primary, b.secondary) },
+    { group: "Your colours", name: "Brand accent", paint: lin(180, lighten(b.accent, 0.2), darken(b.accent, 0.45)) },
+    { group: "Your colours", name: "Brand primary", paint: solid(b.primary) },
+    { group: "Your colours", name: "Brand dark", paint: solid(b.dark) },
+    { group: "Your colours", name: "Brand cream", paint: solid(b.light) },
+
+    { group: "Soft & pastel", name: "Blush", paint: lin(180, "#FFF1F3", "#F9D3DC") },
+    { group: "Soft & pastel", name: "Peach", paint: lin(180, "#FFF3E8", "#FBCFB0") },
+    { group: "Soft & pastel", name: "Lavender", paint: lin(180, "#F4EEFF", "#D9C8F5") },
+    { group: "Soft & pastel", name: "Mint", paint: lin(180, "#EEFBF4", "#BFE8D2") },
+    { group: "Soft & pastel", name: "Baby blue", paint: lin(180, "#EEF6FF", "#C3DDF7") },
+    { group: "Soft & pastel", name: "Butter", paint: lin(180, "#FFFBEA", "#F6E7A8") },
+    { group: "Soft & pastel", name: "Cotton candy", paint: lin(135, "#FFD6E8", "#D7E3FF") },
+    { group: "Soft & pastel", name: "Cream", paint: lin(180, "#FFF8EC", "#F3E3C8") },
+
+    { group: "Pinks & purples", name: "Rose", paint: lin(180, "#F7A8C4", "#C2457A") },
+    { group: "Pinks & purples", name: "Magenta", paint: lin(180, "#E66BB4", "#9C1F6E") },
+    { group: "Pinks & purples", name: "Berry", paint: lin(180, "#B0306A", "#4E0F33") },
+    { group: "Pinks & purples", name: "Orchid", paint: lin(160, "#E3A3F0", "#8A3FB5") },
+    { group: "Pinks & purples", name: "Plum", paint: lin(180, "#7A3E8E", "#2E1238") },
+    { group: "Pinks & purples", name: "Pink sunset", paint: lin(180, "#FFC3A0", "#FF8FAB", "#B03A82") },
+    { group: "Pinks & purples", name: "Rose gold", paint: lin(135, "#F6D5C8", "#D9998A", "#9E5C55") },
+    { group: "Pinks & purples", name: "Royal purple", paint: rad(0.5, 0.2, 1.2, "#7B4BC4", "#3D1F78", "#1A0B38") },
+
+    { group: "Warm", name: "Sunrise", paint: lin(180, "#FCE6C4", "#F0B676", "#B5643A", "#3E2419") },
+    { group: "Warm", name: "Golden hour", paint: lin(180, "#FFE29A", "#F5A65B", "#C8553D") },
+    { group: "Warm", name: "Coral", paint: lin(180, "#FFB199", "#F2665E") },
+    { group: "Warm", name: "Terracotta", paint: lin(180, "#E08E62", "#9C4A2A") },
+    { group: "Warm", name: "Honey", paint: lin(180, "#F6C860", "#C9862C") },
+    { group: "Warm", name: "Ember", paint: lin(180, "#3A1A10", "#6E2E15", "#2A1008") },
+    { group: "Warm", name: "Dusk", paint: lin(180, "#1A2430", "#3A3A3E", "#C9773F", "#F2B465", "#1B1715") },
+    { group: "Warm", name: "Warm sand", paint: lin(180, "#F5E6D3", "#D9BC94") },
+
+    { group: "Bright", name: "Sunshine", paint: lin(180, "#FFE45C", "#FFB300") },
+    { group: "Bright", name: "Tangerine", paint: lin(180, "#FFA751", "#FF5E3A") },
+    { group: "Bright", name: "Hot pink", paint: lin(160, "#FF5FA2", "#E0247A") },
+    { group: "Bright", name: "Electric", paint: lin(135, "#00C6FF", "#3B6BFF") },
+    { group: "Bright", name: "Lime", paint: lin(180, "#C6F35C", "#4CB944") },
+    { group: "Bright", name: "Aqua", paint: lin(180, "#5EF2D6", "#00A7B5") },
+    { group: "Bright", name: "Festival", paint: lin(135, "#FF8A00", "#FF3EC9", "#7B4BFF") },
+    { group: "Bright", name: "Red", paint: lin(180, "#FF4D4D", "#C3122C") },
+
+    { group: "Cool & calm", name: "Winter sky", paint: lin(180, "#DCEEF7", "#9CC7E0", "#3E6F93", "#183650") },
+    { group: "Cool & calm", name: "Ocean", paint: lin(180, "#0D3B5E", "#0F5C86", "#062338") },
+    { group: "Cool & calm", name: "Sage", paint: lin(180, "#DDE8D7", "#9DB59A") },
+    { group: "Cool & calm", name: "Seafoam", paint: lin(180, "#C9F0E8", "#6CC3B5") },
+    { group: "Cool & calm", name: "Slate", paint: lin(180, "#5C6B7F", "#2C3645") },
+    { group: "Cool & calm", name: "Evergreen", paint: rad(0.5, 0.3, 1.1, "#1F5A48", "#123629", "#0A1F18") },
+    { group: "Cool & calm", name: "Sky", paint: lin(180, "#A8D8FF", "#5B9BE6") },
+    { group: "Cool & calm", name: "Stone", paint: solid("#E7E5E0") },
+
+    { group: "Dark", name: "Midnight", paint: lin(165, "#111827", "#0A0F1A") },
+    { group: "Dark", name: "Candlelight", paint: rad(0.5, 1, 1.2, "#3B2A1A", "#16213A", "#070B16") },
+    { group: "Dark", name: "Charcoal", paint: lin(180, "#2B2B2E", "#111113") },
+    { group: "Dark", name: "Deep navy", paint: lin(180, "#16264A", "#0A1226") },
+    { group: "Dark", name: "Wine", paint: lin(180, "#5A1428", "#22060F") },
+    { group: "Dark", name: "Forest night", paint: lin(180, "#16352B", "#07140F") },
+    { group: "Dark", name: "Stage light", paint: rad(0.5, 0, 1.0, "#4A4F6A", "#14172A", "#05060D") },
+    { group: "Dark", name: "Black", paint: solid("#000000") },
+
+    { group: "Seasons", name: "Spring", paint: lin(180, "#FDE2EC", "#E7F6D8") },
+    { group: "Seasons", name: "Easter morning", paint: lin(180, "#FFF4D6", "#F9C9D9", "#B9A3E3") },
+    { group: "Seasons", name: "Summer", paint: lin(180, "#7FD8F7", "#FFE08A") },
+    { group: "Seasons", name: "Fall harvest", paint: lin(180, "#F2B05E", "#C1592B", "#5E2A14") },
+    { group: "Seasons", name: "Thanksgiving", paint: lin(180, "#E9C46A", "#B5651D") },
+    { group: "Seasons", name: "Christmas red", paint: rad(0.5, 0.3, 1.2, "#B3242F", "#6E1018", "#2C060A") },
+    { group: "Seasons", name: "Christmas green", paint: rad(0.5, 0.3, 1.2, "#2E7D57", "#14462F", "#081F15") },
+    { group: "Seasons", name: "Snowy", paint: lin(180, "#FFFFFF", "#DDE9F3") },
   ];
 }
+
+/** Extra ready-made colours under every colour picker, beyond the brand kit. */
+const MORE_COLOURS = [
+  "#FFFFFF", "#F5F5F4", "#D6D3D1", "#78716C", "#292524", "#000000",
+  "#FFE4EC", "#F9A8C4", "#EC4899", "#BE185D", "#831843", "#FFD6C9",
+  "#FB7185", "#E11D48", "#9F1239", "#FFEDD5", "#FDBA74", "#F97316",
+  "#C2410C", "#FEF3C7", "#FCD34D", "#EAB308", "#A16207", "#ECFCCB",
+  "#A3E635", "#16A34A", "#14532D", "#CCFBF1", "#2DD4BF", "#0F766E",
+  "#E0F2FE", "#7DD3FC", "#0284C7", "#1E3A8A", "#EDE9FE", "#C4B5FD",
+  "#8B5CF6", "#6D28D9", "#4C1D95", "#F5D0FE", "#D946EF", "#86198F",
+];
 
 function arrowLabel(d: number) {
   return ({ 0: "Ahead", 45: "Ahead right", 90: "Right", 135: "Down right", 180: "Down", 225: "Down left", 270: "Left", 315: "Ahead left" } as Record<number, string>)[d] ?? `${d}°`;
@@ -566,6 +641,7 @@ export function Editor({ slug, orgId, timeZone, brand, initialDoc, initialName, 
   // ---- selection overlay -------------------------------------------------
   const selBox = layer ? boxOf(layer) : null;
   const presets = useMemo(() => backgroundPresets(brand), [brand]);
+  const [presetGroup, setPresetGroup] = useState<PresetGroup>("Your colours");
   const swatches = useMemo(
     () => [...new Set([brand.light, brand.dark, brand.primary, brand.secondary, brand.accent, "#FFFFFF", "#000000"].map((c) => c.toUpperCase()))],
     [brand],
@@ -616,11 +692,11 @@ export function Editor({ slug, orgId, timeZone, brand, initialDoc, initialName, 
         </div>
       )}
 
-      <div className="grid gap-4 lg:grid-cols-[200px_minmax(0,1fr)_320px]">
+      <div className="grid gap-4 md:grid-cols-[minmax(0,1fr)_300px] xl:grid-cols-[190px_minmax(0,1fr)_300px]">
         {/* Add + layers */}
-        <aside className="order-2 space-y-4 lg:order-1">
+        <aside className="order-2 grid gap-4 md:order-1 md:col-span-2 md:grid-cols-2 xl:col-span-1 xl:block xl:space-y-4">
           <Panel title="Add">
-            <div className="grid grid-cols-3 gap-2 lg:grid-cols-2">
+            <div className="grid grid-cols-3 gap-2 xl:grid-cols-2">
               <Tool onClick={add.text}>Headline</Tool>
               <Tool onClick={add.caption}>Small text</Tool>
               <Tool onClick={add.arrow}>Arrow</Tool>
@@ -632,7 +708,7 @@ export function Editor({ slug, orgId, timeZone, brand, initialDoc, initialName, 
               <Tool onClick={add.glow}>Glow</Tool>
             </div>
             <p className="mt-4 text-xs font-medium text-silver">Live on the screen</p>
-            <div className="mt-2 grid grid-cols-3 gap-2 lg:grid-cols-2">
+            <div className="mt-2 grid grid-cols-3 gap-2 xl:grid-cols-2">
               <Tool onClick={() => add.widget("countdown")}>Countdown</Tool>
               <Tool onClick={() => add.widget("clock")}>Clock</Tool>
               <Tool onClick={() => add.widget("weather")}>Weather</Tool>
@@ -691,7 +767,7 @@ export function Editor({ slug, orgId, timeZone, brand, initialDoc, initialName, 
         </aside>
 
         {/* Stage */}
-        <div ref={stageWrap} className="order-1 flex min-w-0 justify-center lg:order-2">
+        <div ref={stageWrap} className="order-1 flex min-w-0 justify-center md:order-2">
           <div className="relative select-none" style={{ width: dispW, height: dispH }}>
             <canvas
               ref={canvasRef}
@@ -742,7 +818,7 @@ export function Editor({ slug, orgId, timeZone, brand, initialDoc, initialName, 
         </div>
 
         {/* Inspector */}
-        <aside className="order-3 space-y-4">
+        <aside className="order-3 min-w-0 space-y-4">
           {layer ? (
             <LayerInspector
               key={layer.id}
@@ -760,8 +836,22 @@ export function Editor({ slug, orgId, timeZone, brand, initialDoc, initialName, 
             />
           ) : (
             <Panel title="Background">
+              <p className="mb-2 text-xs text-muted">Tap a look to use it, then fine-tune the colours below.</p>
+              <div role="tablist" aria-label="Background looks" className="mb-3 flex flex-wrap gap-1.5">
+                {PRESET_GROUPS.map((g) => (
+                  <button
+                    key={g}
+                    role="tab"
+                    aria-selected={presetGroup === g}
+                    onClick={() => setPresetGroup(g)}
+                    className={`min-h-8 rounded-full border px-2.5 text-xs ${presetGroup === g ? "border-cloud bg-cloud/15 font-semibold text-snow" : "border-line text-silver hover:border-cloud"}`}
+                  >
+                    {g}
+                  </button>
+                ))}
+              </div>
               <div className="grid grid-cols-4 gap-2">
-                {presets.map((p) => (
+                {presets.filter((p) => p.group === presetGroup).map((p) => (
                   <button
                     key={p.name}
                     title={p.name}
@@ -861,23 +951,41 @@ function toHex(c: string): string {
 }
 
 function ColorField({ label, value, swatches, onChange }: { label: string; value: string; swatches: string[]; onChange: (c: string) => void }) {
+  const [more, setMore] = useState(false);
+  const current = value.toUpperCase();
+  const dot = (c: string, size = "h-7 w-7") => (
+    <button
+      key={c}
+      onClick={() => onChange(c)}
+      aria-label={`Use ${c}`}
+      title={c}
+      className={`${size} rounded-full ring-1 ${current === c ? "ring-2 ring-cyan" : "ring-black/15"}`}
+      style={{ background: c }}
+    />
+  );
   return (
     <div className="text-xs text-muted">
       <span>{label}</span>
       <div className="mt-1 flex flex-wrap items-center gap-1.5">
-        {swatches.map((s) => (
-          <button
-            key={s}
-            onClick={() => onChange(s)}
-            aria-label={`Use ${s}`}
-            className={`h-7 w-7 rounded-full ring-1 ${value.toUpperCase() === s ? "ring-2 ring-cyan" : "ring-white/20"}`}
-            style={{ background: s }}
-          />
-        ))}
-        <label className="relative h-7 w-7 cursor-pointer overflow-hidden rounded-full ring-1 ring-white/30" title="Any colour" style={{ background: "conic-gradient(red, yellow, lime, cyan, blue, magenta, red)" }}>
+        {swatches.map((c) => dot(c))}
+        <button
+          type="button"
+          onClick={() => setMore((m) => !m)}
+          aria-expanded={more}
+          className={`h-7 rounded-full border px-2.5 text-[11px] font-medium ${more ? "border-cloud bg-cloud/15 text-snow" : "border-line text-silver hover:border-cloud"}`}
+        >
+          More
+        </button>
+        <label
+          className="relative inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border border-line pl-1 pr-2.5 text-[11px] font-medium text-silver hover:border-cloud"
+          title="Pick any colour"
+        >
+          <span className="h-5 w-5 rounded-full ring-1 ring-black/10" style={{ background: "conic-gradient(red, yellow, lime, cyan, blue, magenta, red)" }} />
+          Custom
           <input type="color" value={toHex(value)} onChange={(e) => onChange(e.target.value.toUpperCase())} className="absolute inset-0 cursor-pointer opacity-0" aria-label={`${label}: any colour`} />
         </label>
       </div>
+      {more && <div className="mt-2 grid grid-cols-6 gap-1.5 rounded-lg bg-midnight-3 p-2">{MORE_COLOURS.map((c) => dot(c, "h-6 w-6"))}</div>}
     </div>
   );
 }
@@ -907,6 +1015,7 @@ function GradientEditor({ paint, swatches, onChange }: { paint: Paint; swatches:
   const top = paint.kind === "solid" ? paint.color : paint.stops[0]?.color ?? "#000000";
   const bottom = paint.kind === "solid" ? paint.color : paint.stops[paint.stops.length - 1]?.color ?? "#000000";
   const mode = paint.kind === "solid" ? "solid" : "gradient";
+  const angle = paint.kind === "linear" ? paint.angle : 180;
   return (
     <div className="mt-4 space-y-3 border-t border-line pt-4">
       <Seg
@@ -919,8 +1028,23 @@ function GradientEditor({ paint, swatches, onChange }: { paint: Paint; swatches:
         <ColorField label="Colour" value={paint.color} swatches={swatches} onChange={(c) => onChange({ kind: "solid", color: c })} />
       ) : (
         <>
-          <ColorField label="Top" value={top} swatches={swatches} onChange={(c) => onChange({ kind: "linear", angle: paint.kind === "linear" ? paint.angle : 180, stops: [{ at: 0, color: c }, { at: 1, color: bottom }] })} />
-          <ColorField label="Bottom" value={bottom} swatches={swatches} onChange={(c) => onChange({ kind: "linear", angle: paint.kind === "linear" ? paint.angle : 180, stops: [{ at: 0, color: top }, { at: 1, color: c }] })} />
+          <ColorField label="Start colour" value={top} swatches={swatches} onChange={(c) => onChange({ kind: "linear", angle, stops: [{ at: 0, color: c }, { at: 1, color: bottom }] })} />
+          <ColorField label="End colour" value={bottom} swatches={swatches} onChange={(c) => onChange({ kind: "linear", angle, stops: [{ at: 0, color: top }, { at: 1, color: c }] })} />
+          <div className="flex flex-wrap items-end gap-3">
+            <Seg
+              label="Direction"
+              value={[180, 135, 90].includes(angle) ? angle : 180}
+              onChange={(a) => onChange({ kind: "linear", angle: a, stops: [{ at: 0, color: top }, { at: 1, color: bottom }] })}
+              options={[{ value: 180, label: "↓ Down" }, { value: 135, label: "↘ Diagonal" }, { value: 90, label: "→ Across" }]}
+            />
+            <button
+              type="button"
+              onClick={() => onChange({ kind: "linear", angle, stops: [{ at: 0, color: bottom }, { at: 1, color: top }] })}
+              className="min-h-9 rounded-md border border-line px-2 text-xs text-silver hover:border-cloud"
+            >
+              ⇅ Swap
+            </button>
+          </div>
         </>
       )}
     </div>
