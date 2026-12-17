@@ -19,9 +19,9 @@ export default async function CanvaImportPage(props: PageProps<"/o/[slug]/librar
 
   const header = (
     <PageHeader
+      crumbs={[{ label: "Library", href: `/o/${slug}/library` }]}
       title="Import from Canva"
       subtitle="Bring designs from your Canva account into your library, sized for your screens."
-      action={<ButtonLink href={`/o/${slug}/library`} variant="secondary">Back to library</ButtonLink>}
     />
   );
   const notices = (

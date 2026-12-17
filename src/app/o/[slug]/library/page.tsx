@@ -4,6 +4,8 @@ import { ButtonLink, Card, Notice, PageHeader } from "@/components/ui";
 import { campusName, usableAt } from "@/lib/access";
 import { loadScreens, signPaths } from "@/lib/content/data";
 import { screenSizes } from "@/lib/content/sizes";
+import { loadWalls } from "@/lib/publish/walls-db";
+import { wallGeometry, type Wall } from "@/lib/schedule/walls";
 import { loadOrg } from "@/lib/tenant";
 import { deleteMedia, renameMedia, setMediaPlace } from "./actions";
 import { reviewMedia } from "../approvals/actions";
@@ -27,7 +29,7 @@ export default async function LibraryPage(props: PageProps<"/o/[slug]/library">)
     canva_design_id: string | null; canva_page: number | null; canva_fit: string | null; canva_synced_at: string | null;
   };
   const read = (cols: string) => supabase.from("media").select(cols).eq("org_id", org.id).order("created_at", { ascending: false });
-  const [{ data: media }, screens, { data: usage }] = await Promise.all([
+  const [{ data: media }, screens, { data: usage }, walls] = await Promise.all([
     read(`${COLUMNS}, design_id, approval_status, review_note, canva_design_id, canva_page, canva_fit, canva_synced_at`).then(async (canva) => {
       if (!canva.error) return { data: (canva.data ?? []) as unknown as Row[] };
       // Until the Canva update is applied, read without its columns.
@@ -43,12 +45,25 @@ export default async function LibraryPage(props: PageProps<"/o/[slug]/library">)
     }),
     loadScreens(supabase, org.id),
     supabase.from("playlist_items").select("media_id").eq("org_id", org.id),
+    loadWalls(supabase, org.id).catch(() => [] as Wall[]),
   ]);
   const urls = await signPaths(supabase, (media ?? []).map((m) => m.storage_path));
   const uses = new Map<string, number>();
   for (const u of usage ?? []) uses.set(u.media_id, (uses.get(u.media_id) ?? 0) + 1);
 
   const sizes: SizeOption[] = screenSizes(screens);
+  // Screens side by side: one wide picture, split for each screen in Create.
+  for (const w of walls) {
+    if (w.members.length < 2 || w.members.some((m) => m.heightPx !== w.members[0].heightPx)) continue;
+    const g = wallGeometry(w);
+    sizes.push({
+      label: `${w.name}: ${w.members.length} screens side by side (${g.widthPx}×${g.heightPx})`,
+      widthPx: g.widthPx,
+      heightPx: g.heightPx,
+      groupKey: `g:${w.id}`,
+      parts: w.members.length,
+    });
+  }
 
   // Multisite: filter by campus. "mine" = shared library plus your own campus.
   const hasCampuses = campuses.length > 0;

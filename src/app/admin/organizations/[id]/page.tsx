@@ -57,7 +57,7 @@ export default async function OrganizationDetail(props: PageProps<"/admin/organi
 
   return (
     <>
-      <PageHeader title={org.name} subtitle={`${org.kind} · ${org.time_zone} · plan ${org.plan} · /o/${org.slug}`} action={<StatusDot status={org.status as "active"} />} />
+      <PageHeader crumbs={[{ label: "Customers", href: "/admin/organizations" }]} title={org.name} subtitle={`${org.kind} · ${org.time_zone} · plan ${org.plan} · /o/${org.slug}`} action={<StatusDot status={org.status as "active"} />} />
       {typeof error === "string" && <div className="mb-4"><Notice tone="error">{error}</Notice></div>}
       {typeof notice === "string" && <div className="mb-4"><Notice>{notice}</Notice></div>}
 

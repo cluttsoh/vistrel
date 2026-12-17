@@ -60,11 +60,11 @@ export default async function PanelDetail(props: PageProps<"/admin/panels/[id]">
   return (
     <>
       <PageHeader
+        crumbs={[{ label: "Panel registry", href: "/admin/panels" }]}
         title={panel.friendly_name ?? panel.serial_number}
         subtitle={`${panel.serial_number} · ${org ? org.name : "unassigned"}`}
         action={<StatusDot status={panel.status as "online"} />}
       />
-      <p className="-mt-4 mb-4 text-sm"><Link href="/admin/panels" className="text-cloud hover:underline">Back to the registry</Link></p>
       {typeof error === "string" && <div className="mb-4"><Notice tone="error">{error}</Notice></div>}
       {typeof notice === "string" && <div className="mb-4"><Notice>{notice}</Notice></div>}
 

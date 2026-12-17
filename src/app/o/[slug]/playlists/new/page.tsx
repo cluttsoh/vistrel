@@ -27,7 +27,7 @@ export default async function NewPlaylistPage(props: PageProps<"/o/[slug]/playli
 
   return (
     <>
-      <PageHeader title="Suggest a new playlist" subtitle="Pick graphics and the order. An editor approves it before it can go on screens." />
+      <PageHeader crumbs={[{ label: "Playlists", href: `/o/${slug}/playlists` }]} title="Suggest a new playlist" subtitle="Pick graphics and the order. An editor approves it before it can go on screens." />
       <PlaylistEditor
         slug={slug}
         playlistId={null}

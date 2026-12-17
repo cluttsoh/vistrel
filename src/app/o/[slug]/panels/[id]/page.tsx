@@ -71,6 +71,7 @@ export default async function ScreenPage(props: PageProps<"/o/[slug]/panels/[id]
   return (
     <>
       <PageHeader
+        crumbs={[{ label: "Screens", href: `/o/${slug}/panels` }]}
         title={screen.name}
         subtitle={`${screen.campus ?? "No campus"} · ${screen.widthPx}×${screen.heightPx}`}
         action={<StatusDot status={screen.status} />}

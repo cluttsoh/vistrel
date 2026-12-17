@@ -5,6 +5,7 @@ import { signPaths } from "@/lib/content/data";
 import { loadBrand, loadCanvasSizes } from "@/lib/design/data";
 import { blankDoc, findTemplate } from "@/lib/design/templates";
 import { docPaths, type DesignDoc } from "@/lib/design/types";
+import { ownPath } from "@/lib/design/validate";
 import { loadOrg } from "@/lib/tenant";
 import { Editor, type LibraryPicture } from "./editor";
 
@@ -33,14 +34,22 @@ export default async function DesignPage(props: PageProps<"/o/[slug]/create/[id]
   let designId: string | null = null;
   let templateId: string | null = null;
   let canOverwrite = canUpload;
+  let wideNote: string | null = null;
 
   if (id === "new") {
     const sizeKey = typeof search.size === "string" ? search.size : sizes[0].key;
     const size = sizes.find((s) => s.key === sizeKey) ?? sizes[0];
     const template = findTemplate(typeof search.template === "string" ? search.template : null);
     doc = template ? template.build(size.width, size.height, brand, { timeZone: org.time_zone || undefined }) : blankDoc(size.width, size.height, brand);
+    // A wide picture just uploaded for screens side by side: it fills the
+    // canvas, ready to save as one graphic per screen.
+    const picture = typeof search.picture === "string" && ownPath(search.picture, org.id) ? search.picture : null;
+    if (picture) {
+      doc = { ...doc, photo: { path: picture, dim: 0 }, layers: [] };
+      wideNote = `Your picture is sized for ${size.partWidths.length} screens side by side. The lines show where each screen ends. Add words if you like, then press Save: each screen gets its own part.`;
+    }
     if (size.partWidths.length > 1) doc.screens = size.partWidths.map((w, i) => ({ width: w, label: size.partLabels[i] }));
-    name = template ? template.name : "Untitled design";
+    name = picture ? "Wide picture" : template ? template.name : "Untitled design";
     templateId = template?.id ?? null;
   } else {
     if (!/^[0-9a-f-]{36}$/i.test(id)) notFound();
@@ -98,6 +107,14 @@ export default async function DesignPage(props: PageProps<"/o/[slug]/create/[id]
       urls={urls}
     />
   );
+  if (wideNote) {
+    return (
+      <>
+        <div className="mb-4"><Notice>{wideNote}</Notice></div>
+        {editor}
+      </>
+    );
+  }
   if (aiNote === null) return editor;
   return (
     <>
