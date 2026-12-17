@@ -5,7 +5,9 @@ import { signPaths } from "@/lib/content/data";
 import { loadBrand } from "@/lib/design/data";
 import { loadEmergencyState } from "@/lib/emergency/data";
 import { loadOrg } from "@/lib/tenant";
-import { MobileNav, SideNav, type ChurchBadge } from "./nav";
+import { cookies } from "next/headers";
+import { THEME_COOKIE, parseTheme } from "@/lib/theme";
+import { ChurchNav, type ChurchBadge } from "./nav";
 
 function initials(name: string) {
   const words = name
@@ -38,21 +40,23 @@ export default async function TenantLayout(props: LayoutProps<"/o/[slug]">) {
   const poweredBy = (
     <Link href="/o" className="flex flex-col gap-1.5" aria-label="Vistrel Cloud: all your organizations">
       <span className="text-[10.5px] font-semibold uppercase tracking-[0.06em] text-muted">Powered by</span>
-      <Logo tone="light" className="h-auto w-[116px]" />
+      <Logo className="h-auto w-[116px]" />
     </Link>
   );
-  const navProps = {
-    slug,
-    church,
-    approvals: pending.toReview,
-    showApprovals: pending.ready,
-    emergencyOn: !!alert,
-    footer: poweredBy,
-  };
+  const theme = parseTheme((await cookies()).get(THEME_COOKIE)?.value);
 
   return (
-    <div className="theme-church flex min-h-full flex-1">
-      <SideNav {...navProps} />
+    <div className="flex min-h-full flex-1">
+      <ChurchNav
+        variant="side"
+        slug={slug}
+        church={church}
+        approvals={pending.toReview}
+        showApprovals={pending.ready}
+        emergencyOn={!!alert}
+        poweredBy={poweredBy}
+        theme={theme}
+      />
       <div className="flex min-w-0 flex-1 flex-col">
         {supportMode && (
           <div
@@ -77,7 +81,16 @@ export default async function TenantLayout(props: LayoutProps<"/o/[slug]">) {
             {alert.name} message is on {alert.allScreens ? "every screen" : `${alert.panelIds.length} screen${alert.panelIds.length === 1 ? "" : "s"}`}. Tap to end it.
           </Link>
         )}
-        <MobileNav {...navProps} />
+        <ChurchNav
+          variant="mobile"
+          slug={slug}
+          church={church}
+          approvals={pending.toReview}
+          showApprovals={pending.ready}
+          emergencyOn={!!alert}
+          poweredBy={poweredBy}
+          theme={theme}
+        />
         <main className="mx-auto w-full max-w-6xl flex-1 px-4 pt-6 pb-28 sm:px-8 lg:px-10 lg:pt-9 lg:pb-12">{props.children}</main>
       </div>
     </div>

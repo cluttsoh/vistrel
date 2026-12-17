@@ -1,51 +1,50 @@
 import Link from "next/link";
+import { cookies } from "next/headers";
 import { Logo } from "@/components/ui";
 import { requireStaff } from "@/lib/auth";
+import { THEME_COOKIE, parseTheme } from "@/lib/theme";
 import { AdminNav } from "./admin-nav";
 
-const nav = [
-  { href: "/admin", label: "Fleet" },
-  { href: "/admin/health", label: "Screen health" },
-  { href: "/admin/organizations", label: "Customers" },
-  { href: "/admin/panels", label: "Panel registry" },
-  { href: "/admin/catalog", label: "Panel catalog" },
-  { href: "/admin/audit", label: "Audit log" },
-  { href: "/admin/staff", label: "Staff", ownerOnly: true },
-];
-
 export default async function AdminLayout({ children }: LayoutProps<"/admin">) {
-  const { staffRole, email } = await requireStaff();
+  const { supabase, staffRole, email } = await requireStaff();
+  const [{ count: openAlerts }, cookieStore] = await Promise.all([
+    supabase.from("panel_alerts").select("id", { count: "exact", head: true }).is("resolved_at", null),
+    cookies(),
+  ]);
+  const theme = parseTheme(cookieStore.get(THEME_COOKIE)?.value);
+
+  const brand = (
+    <>
+      <Logo className="h-7 w-auto" />
+      <span className="rounded-md border border-cloud/40 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.06em] text-cloud">Admin</span>
+    </>
+  );
+  const account = (
+    <div className="flex flex-col gap-2 px-1">
+      <Link href="/account" className="flex min-w-0 items-center gap-2.5 rounded-lg hover:text-snow">
+        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-cloud/15 text-[11px] font-bold uppercase text-cloud">
+          {email.slice(0, 2)}
+        </span>
+        <span className="min-w-0 text-xs">
+          <span className="block truncate font-medium text-snow">{email}</span>
+          <span className="block capitalize text-muted">{staffRole.replace("_", " ")}</span>
+        </span>
+      </Link>
+      <form action="/auth/signout" method="post">
+        <button className="text-xs font-medium text-muted hover:text-snow">Sign out</button>
+      </form>
+    </div>
+  );
+  const navProps = { isOwner: staffRole === "platform_owner", openAlerts: openAlerts ?? 0, brand, account, theme };
+
   return (
-    <div className="flex min-h-full flex-1 flex-col bg-[radial-gradient(900px_420px_at_85%_-80px,rgba(59,107,255,0.14),rgba(59,107,255,0))]">
-      <div className="spectrum-rule h-[3px]" />
-      <header className="border-b border-line">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-x-6 gap-y-2 px-4 py-3 sm:px-8">
-          <Link href="/admin" className="flex items-center gap-3">
-            <Logo className="h-7 w-auto" />
-            <span className="rounded-md border border-cyan/40 px-2 py-0.5 text-[11px] font-bold uppercase tracking-[0.06em] text-cyan">
-              Admin
-            </span>
-          </Link>
-          <div className="order-last w-full min-w-0 xl:order-none xl:w-auto xl:flex-1">
-            <AdminNav items={nav.filter((n) => !n.ownerOnly || staffRole === "platform_owner")} />
-          </div>
-          <div className="ml-auto flex items-center gap-3 text-xs text-muted">
-            <Link href="/account" className="flex items-center gap-2 hover:text-snow">
-              <span className="flex h-8 w-8 items-center justify-center rounded-full bg-midnight-3 text-[11px] font-bold uppercase text-silver">
-                {email.slice(0, 2)}
-              </span>
-              <span className="hidden 2xl:inline">
-                {email}
-                <span className="block text-[11px] capitalize text-muted">{staffRole.replace("_", " ")}</span>
-              </span>
-            </Link>
-            <form action="/auth/signout" method="post">
-              <button className="rounded-lg px-2 py-2 hover:bg-white/5 hover:text-snow">Sign out</button>
-            </form>
-          </div>
-        </div>
-      </header>
-      <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-8 sm:px-8">{children}</main>
+    <div className="flex min-h-full flex-1">
+      <AdminNav variant="side" {...navProps} />
+      <div className="flex min-w-0 flex-1 flex-col">
+        <div className="spectrum-rule h-[3px] print:hidden" />
+        <AdminNav variant="mobile" {...navProps} />
+        <main className="mx-auto w-full max-w-7xl flex-1 px-4 pt-6 pb-28 sm:px-8 lg:px-10 lg:pt-9 lg:pb-12">{children}</main>
+      </div>
     </div>
   );
 }

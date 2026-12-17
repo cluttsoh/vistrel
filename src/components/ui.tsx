@@ -1,12 +1,22 @@
 import Link from "next/link";
 import type { ComponentProps, ReactNode } from "react";
 
-export function Logo({ className = "h-7 w-auto", tone = "dark" }: { className?: string; tone?: "dark" | "light" }) {
+export function Logo({ className = "h-7 w-auto", tone = "auto" }: { className?: string; tone?: "dark" | "light" | "auto" }) {
   // Official lockup from the brand pack; never retype the wordmark.
-  // tone = the background it sits on.
-  const src = tone === "light" ? "/brand/vistrel-cloud-on-light.svg" : "/brand/vistrel-cloud-on-dark.svg";
-  // eslint-disable-next-line @next/next/no-img-element
-  return <img src={src} alt="Vistrel Cloud" className={className} />;
+  // tone = the background it sits on; "auto" follows the light/dark theme.
+  if (tone !== "auto") {
+    const src = tone === "light" ? "/brand/vistrel-cloud-on-light.svg" : "/brand/vistrel-cloud-on-dark.svg";
+    // eslint-disable-next-line @next/next/no-img-element
+    return <img src={src} alt="Vistrel Cloud" className={className} />;
+  }
+  return (
+    <>
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img src="/brand/vistrel-cloud-on-light.svg" alt="Vistrel Cloud" className={`logo-on-light ${className}`} />
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img src="/brand/vistrel-cloud-on-dark.svg" alt="" aria-hidden="true" className={`logo-on-dark ${className}`} />
+    </>
+  );
 }
 
 const buttonStyles = {

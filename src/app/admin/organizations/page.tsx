@@ -18,7 +18,7 @@ export default async function OrganizationsPage(props: PageProps<"/admin/organiz
 
   return (
     <>
-      <PageHeader title="Organizations" subtitle="Every church, school and business on Vistrel Cloud." />
+      <PageHeader title="Customers" subtitle="Every church, school and business on Vistrel Cloud." />
       {typeof error === "string" && <div className="mb-4"><Notice tone="error">{error}</Notice></div>}
       {typeof notice === "string" && <div className="mb-4"><Notice>{notice}</Notice></div>}
       <div className="grid gap-6 lg:grid-cols-[1fr_340px]">

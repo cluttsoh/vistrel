@@ -20,10 +20,10 @@ function Tile({
   sub: ReactNode;
   bar?: ReactNode;
 }) {
-  const tones = { ok: "text-[#3DDC97]", warn: "text-[#FFB547]", off: "text-muted" };
+  const tones = { ok: "text-ok", warn: "text-warn", off: "text-muted" };
   return (
-    <div className="rounded-2xl border border-line bg-midnight-2 px-5 py-4">
-      <div className="flex justify-between gap-3 text-[13px] font-semibold text-[#C9CFDB]">
+    <div className="rounded-2xl border border-line bg-midnight-2 px-5 py-4 shadow-[var(--shadow-card)]">
+      <div className="flex justify-between gap-3 text-[13px] font-semibold text-silver">
         {label}
         <span className={tones[tone]}>{state}</span>
       </div>
@@ -124,9 +124,9 @@ export default async function FleetOverview() {
           }
           sub={
             <span className="flex flex-wrap gap-x-3">
-              <span><b className="text-[#8FB0FF]">{byKind.church}</b> churches</span>
+              <span><b className="text-link">{byKind.church}</b> churches</span>
               <span><b className="text-cyan">{byKind.school}</b> schools</span>
-              <span><b className="text-[#C9A2FF]">{byKind.business + byKind.other}</b> businesses</span>
+              <span><b className="text-violet-ink">{byKind.business + byKind.other}</b> businesses</span>
             </span>
           }
         />
@@ -148,43 +148,43 @@ export default async function FleetOverview() {
       </div>
 
       <div className="mt-5 grid gap-4 lg:grid-cols-[1.3fr_1fr]">
-        <section className="rounded-2xl border border-line bg-[#05080F] p-5">
+        <section className="rounded-2xl border border-line bg-midnight-2 shadow-[var(--shadow-card)] p-5">
           <div className="flex items-baseline justify-between gap-3">
             <h2 className="text-[15px] font-semibold">Needs attention</h2>
-            <Link href="/admin/health" className="text-xs font-semibold text-[#8FB0FF] hover:text-white">Screen health →</Link>
+            <Link href="/admin/health" className="text-xs font-semibold text-link hover:text-snow">Screen health →</Link>
           </div>
           {(offlineRows ?? []).length === 0 ? (
             <p className="mt-6 flex items-center gap-2 text-sm text-muted">
-              <span className="h-2 w-2 rounded-full bg-[#3DDC97]" aria-hidden="true" />
+              <span className="h-2 w-2 rounded-full bg-ok" aria-hidden="true" />
               Every customer screen is online.
             </p>
           ) : (
             <ul className="mt-4 divide-y divide-line">
               {(offlineRows ?? []).map((p) => (
                 <li key={p.id}>
-                  <Link href={`/admin/panels/${p.id}`} className="flex items-center gap-3 py-3 hover:text-white">
-                    <span className="h-2 w-2 shrink-0 rounded-full bg-[#FF5A5F]" aria-hidden="true" />
+                  <Link href={`/admin/panels/${p.id}`} className="flex items-center gap-3 py-3 hover:text-snow">
+                    <span className="h-2 w-2 shrink-0 rounded-full bg-danger" aria-hidden="true" />
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-sm font-semibold">{(p.friendly_name as string | null) ?? p.serial_number}</span>
                       <span className="block truncate text-xs text-muted">{(p.organizations as unknown as { name: string } | null)?.name ?? "Unassigned"}</span>
                     </span>
-                    <span className="text-xs font-semibold text-[#FFB547]">Off {ago(p.offline_since as string | null)}</span>
+                    <span className="text-xs font-semibold text-warn">Off {ago(p.offline_since as string | null)}</span>
                   </Link>
                 </li>
               ))}
             </ul>
           )}
           {failed > 0 && (
-            <p className="mt-3 rounded-xl border border-[#FFB547]/30 bg-[#FFB547]/10 px-3 py-2 text-xs text-[#FFC979]">
+            <p className="mt-3 rounded-xl border border-warn/30 bg-warn/10 px-3 py-2 text-xs text-warn">
               {failed} update{failed === 1 ? "" : "s"} failed to reach panels.
             </p>
           )}
         </section>
 
-        <section className="rounded-2xl border border-line bg-midnight-2 p-5">
+        <section className="rounded-2xl border border-line bg-midnight-2 p-5 shadow-[var(--shadow-card)]">
           <div className="flex items-baseline justify-between gap-3">
             <h2 className="text-[15px] font-semibold">Recent activity</h2>
-            <Link href="/admin/audit" className="text-xs font-semibold text-[#8FB0FF] hover:text-white">Audit log →</Link>
+            <Link href="/admin/audit" className="text-xs font-semibold text-link hover:text-snow">Audit log →</Link>
           </div>
           {(recent ?? []).length === 0 ? (
             <p className="mt-6 text-sm text-muted">Nothing yet.</p>
@@ -194,13 +194,13 @@ export default async function FleetOverview() {
                 const who = (r.profiles as unknown as { email: string } | null)?.email ?? "System";
                 return (
                   <li key={r.id} className="flex gap-3 text-[13px]">
-                    <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-midnight-3 text-[10px] font-bold uppercase text-[#8FB0FF]">
+                    <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-midnight-3 text-[10px] font-bold uppercase text-link">
                       {who.slice(0, 2)}
                     </span>
                     <span className="min-w-0">
                       <span className="block truncate">
                         <b className="font-semibold">{(r.organizations as unknown as { name: string } | null)?.name ?? "Platform"}</b>{" "}
-                        <span className="text-[#C9CFDB]">{describe(String(r.action), String(r.entity_type ?? ""))}</span>
+                        <span className="text-silver">{describe(String(r.action), String(r.entity_type ?? ""))}</span>
                       </span>
                       <span className="block truncate text-xs text-muted">
                         {who} · {new Date(r.created_at as string).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}
