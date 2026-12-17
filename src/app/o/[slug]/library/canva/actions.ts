@@ -8,6 +8,7 @@ import { accessToken, CanvaError, canvaConfig, disconnect, getDesign, getExport,
 import { cleanPages, importTitle, mp4Format, pngFormat, type Fit, type ImportKind } from "@/lib/canva/plan";
 import { sign, verify } from "@/lib/canva/seal";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { discardUploads, isLibraryFilePath } from "@/lib/storage/discard";
 import { loadOrg } from "@/lib/tenant";
 
 // Canva import, in three steps the browser drives (so no single server call
@@ -53,14 +54,6 @@ export interface StartInput {
 export type Fail = { error: string; reconnect?: boolean };
 type Result<T> = Fail | T;
 
-/** Files in the church's folder that no library graphic uses (safe to delete). */
-async function unreferenced(orgId: string, paths: string[]): Promise<string[]> {
-  const own = paths.filter((p) => p.startsWith(`${orgId}/`) && !p.includes(".."));
-  if (own.length === 0) return [];
-  const { data } = await createAdminClient().from("media").select("storage_path").eq("org_id", orgId).in("storage_path", own);
-  const used = new Set((data ?? []).map((r) => r.storage_path as string));
-  return own.filter((p) => !used.has(p));
-}
 
 function failure(err: unknown): Fail {
   if (err instanceof CanvaError) return { error: err.message, reconnect: err.needsReconnect || undefined };
@@ -204,14 +197,10 @@ export async function finishCanvaImport(
   if (!opened) return { error: "This import expired. Please start it again." };
   const { ctx, t } = opened;
   const { supabase, org, userId, needsApproval } = ctx;
-  const admin = createAdminClient();
   const own = (p: string) => p.startsWith(`${org.id}/`) && !p.includes("..");
   const temps = items.map((i) => i.tempPath).filter((p): p is string => !!p && own(p) && p.startsWith(`${org.id}/canva-tmp/`));
-  const finals = items.map((i) => i.storagePath).filter((p) => own(p) && !p.startsWith(`${org.id}/canva-tmp/`));
-  const cleanup = async (paths: string[]) => {
-    const gone = await unreferenced(org.id, paths);
-    if (gone.length) await admin.storage.from("media").remove(gone);
-  };
+  const finals = items.map((i) => i.storagePath).filter((p) => isLibraryFilePath(p, org.id));
+  const cleanup = (paths: string[]) => discardUploads(org.id, paths);
 
   if (items.length === 0 || items.length > Math.max(1, t.p.length) || finals.length !== items.length || items.some((i) => !MIME.has(i.mimeType))) {
     await cleanup([...temps, ...finals]);
@@ -275,8 +264,7 @@ export async function finishCanvaImport(
 export async function abandonCanvaImport(slug: string, raw: string, paths: string[]) {
   const opened = await openTicket(slug, raw);
   if (!opened) return;
-  const gone = await unreferenced(opened.ctx.org.id, paths);
-  if (gone.length) await createAdminClient().storage.from("media").remove(gone);
+  await discardUploads(opened.ctx.org.id, Array.isArray(paths) ? paths : []);
 }
 
 export async function disconnectCanva(formData: FormData) {

@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { queueScreenUpdate } from "@/lib/content/data";
-import { createAdminClient } from "@/lib/supabase/admin";
+import { discardUploads, isLibraryFilePath } from "@/lib/storage/discard";
 import { loadOrg } from "@/lib/tenant";
 
 export interface NewMedia {
@@ -28,7 +28,7 @@ export async function registerMedia(input: NewMedia): Promise<{ error?: string }
   const { supabase, org, userId, canUpload, uploadPlaces, homeCampusId } = await loadOrg(input.slug);
   if (!canUpload) return { error: "You don't have permission to upload." };
   const campusId = input.campusId !== undefined && uploadPlaces.includes(input.campusId ?? null) ? (input.campusId ?? null) : homeCampusId;
-  if (!input.storagePath.startsWith(`${org.id}/`) || input.storagePath.includes("..")) {
+  if (!isLibraryFilePath(input.storagePath, org.id)) {
     return { error: "That file isn't in your library folder." };
   }
   if (!MIME.has(input.mimeType)) return { error: "Use JPG, PNG, WebP, GIF or MP4." };
@@ -49,8 +49,8 @@ export async function registerMedia(input: NewMedia): Promise<{ error?: string }
     ...(campusId ? { campus_id: campusId } : {}),
   });
   if (error) {
-    // Don't leave an orphaned file behind.
-    await createAdminClient().storage.from("media").remove([input.storagePath]);
+    // Don't leave an orphaned file behind (but never touch a file another graphic uses).
+    await discardUploads(org.id, [input.storagePath]);
     return { error: "The upload couldn't be saved. Please try again." };
   }
   revalidatePath(`/o/${input.slug}/library`);
@@ -81,9 +81,7 @@ export async function deleteMedia(formData: FormData) {
   if (error || !data) throw new Error("You don't have permission to delete this graphic.");
 
   // The row is gone (and its slides with it), so the file can go too.
-  if (data.storage_path.startsWith(`${org.id}/`)) {
-    await createAdminClient().storage.from("media").remove([data.storage_path]);
-  }
+  await discardUploads(org.id, [data.storage_path]);
   if (count) await queueScreenUpdate(org.id, "graphic deleted", userId);
   revalidatePath(`/o/${slug}/library`);
   revalidatePath(`/o/${slug}/playlists`);

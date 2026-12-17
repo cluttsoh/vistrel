@@ -9,6 +9,7 @@ import { ownPath } from "@/lib/design/validate";
 import type { EmergencyImage } from "@/lib/publish/worker";
 import { loadWalls } from "@/lib/publish/walls-db";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { discardUploads } from "@/lib/storage/discard";
 import { loadOrg } from "@/lib/tenant";
 
 /** Emergency jobs run before anything else in the publish queue. */
@@ -36,7 +37,7 @@ export async function startEmergency(input: StartEmergencyInput): Promise<{ id?:
     .map((i) => i?.path)
     .filter((p): p is string => ownPath(p, org.id));
   const fail = async (error: string) => {
-    if (uploaded.length) await admin.storage.from("media").remove(uploaded);
+    if (uploaded.length) await discardUploads(org.id, uploaded);
     return { error };
   };
 

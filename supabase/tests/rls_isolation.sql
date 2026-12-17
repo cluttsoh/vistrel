@@ -416,6 +416,14 @@ select _t.expect_count('select 1 from public.organizations', 0);
 select _t.expect_count('select * from public.accept_pending_invitations()', 1);
 select _t.expect_count($q$select 1 from public.memberships where role = 'editor'$q$, 1);
 select _t.expect_count('select 1 from public.organizations', 1);
+
+-- Re-inviting someone with a weaker role never demotes them (Dan can't demote Nina by invitation).
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000d', true);
+insert into public.invitations (org_id, email, role)
+values ('a0000000-0000-0000-0000-000000000000', 'nina@new.test', 'contributor');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000e', true);
+select _t.expect_count('select * from public.accept_pending_invitations()', 1);
+select _t.expect_count($q$select 1 from public.memberships where role = 'editor'$q$, 1);
 reset role;
 
 -- ---------------------------------------------------------------------------

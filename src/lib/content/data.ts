@@ -139,13 +139,22 @@ export async function loadPlaylists(
       .select(`playlist_id, position, duration_seconds, transition, media(${cols})`)
       .in("playlist_id", listIds)
       .order("position");
-  let res = await query("storage_path, kind, design_id, design_part");
+  // Previews show what screens really play: graphics waiting for approval (or
+  // sent back) are left out, as the publish worker leaves them out.
+  let res = await query("storage_path, kind, design_id, design_part, approval_status");
+  if (res.error) res = await query("storage_path, kind, design_id, design_part");
   if (res.error) res = await query("storage_path, kind");
   const rows = (res.data ?? []) as unknown as {
     playlist_id: string;
     duration_seconds: number;
     transition: "cut" | "fade";
-    media: { storage_path: string; kind: "image" | "video"; design_id?: string | null; design_part?: number | null } | null;
+    media: {
+      storage_path: string;
+      kind: "image" | "video";
+      design_id?: string | null;
+      design_part?: number | null;
+      approval_status?: "approved" | "pending" | "rejected" | null;
+    } | null;
   }[];
   const urls = await signPaths(supabase, rows.map((r) => r.media?.storage_path ?? ""));
 
@@ -154,6 +163,7 @@ export async function loadPlaylists(
   for (const r of rows) {
     const url = r.media ? urls.get(r.media.storage_path) : undefined;
     if (!url || !r.media) continue;
+    if (r.media.approval_status && r.media.approval_status !== "approved") continue;
     out[r.playlist_id]?.slides.push({
       url,
       kind: r.media.kind,

@@ -10,8 +10,9 @@ import { PACKS, shelfFor, TEMPLATES } from "@/lib/design/templates";
 import type { DesignDoc, FontKey, WidgetLayer } from "@/lib/design/types";
 import { fontFile } from "@/lib/design/widgets";
 import { queueScreenUpdate } from "@/lib/content/data";
-import { checkDoc, ownPath } from "@/lib/design/validate";
+import { checkDoc } from "@/lib/design/validate";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { discardUploads, isLibraryFilePath } from "@/lib/storage/discard";
 import { loadOrg } from "@/lib/tenant";
 
 export interface RenderedPart {
@@ -94,10 +95,9 @@ async function writeCountdownPages(doc: DesignDoc, orgId: string, timeZone: stri
 
 export async function saveDesign(input: SaveDesignInput): Promise<{ id?: string; error?: string; warning?: string }> {
   const { supabase, org, userId, canUpload, homeCampusId, needsApproval } = await loadOrg(input.slug);
-  const admin = createAdminClient();
-  const uploaded = input.parts.map((p) => p.storagePath).filter((p) => ownPath(p, org.id));
+  const uploaded = input.parts.map((p) => p.storagePath).filter((p) => isLibraryFilePath(p, org.id));
   const fail = async (error: string) => {
-    if (uploaded.length) await admin.storage.from("media").remove(uploaded);
+    if (uploaded.length) await discardUploads(org.id, uploaded);
     return { error };
   };
 
@@ -182,8 +182,7 @@ export async function saveDesign(input: SaveDesignInput): Promise<{ id?: string;
   }
   uploaded.length = 0; // saved: keep the new files
 
-  const stale = oldFiles.filter((f) => ownPath(f, org.id));
-  if (stale.length) await admin.storage.from("media").remove(stale);
+  if (oldFiles.length) await discardUploads(org.id, oldFiles);
 
   if (replaced.length) {
     const { count } = await supabase
