@@ -55,13 +55,20 @@ export function alertDecision(state: HealthState, hasOpenAlert: boolean, now: Da
   return null;
 }
 
+interface VnnoxLink {
+  player_id: string | null;
+  simulate_offline: boolean;
+  /** Demo screen: simulated even in live mode (missing before the demo_screens migration). */
+  simulated?: boolean;
+}
+
 interface PanelRow {
   id: string;
   org_id: string;
   status: PanelStatus;
   offline_since: string | null;
   last_seen_at: string | null;
-  panel_vnnox: { player_id: string | null; simulate_offline: boolean } | { player_id: string | null; simulate_offline: boolean }[] | null;
+  panel_vnnox: VnnoxLink | VnnoxLink[] | null;
 }
 
 export interface HealthResult {
@@ -87,14 +94,18 @@ export async function processHealthChecks(db: SupabaseClient, platform: PlayerPl
   const result: HealthResult = { checked: 0, opened: 0, resolved: 0, emailed: 0 };
   const stale = new Date(now.getTime() - CHECK_EVERY_MS).toISOString();
 
-  const { data, error } = await db
-    .from("panels")
-    .select("id, org_id, status, offline_since, last_seen_at, panel_vnnox(player_id, simulate_offline)")
-    .not("org_id", "is", null)
-    .eq("vendor", "novastar")
-    .or(`health_checked_at.is.null,health_checked_at.lt."${stale}"`)
-    .order("health_checked_at", { ascending: true, nullsFirst: true })
-    .limit(300);
+  const query = (link: string) =>
+    db
+      .from("panels")
+      .select(`id, org_id, status, offline_since, last_seen_at, panel_vnnox(${link})`)
+      .not("org_id", "is", null)
+      .eq("vendor", "novastar")
+      .or(`health_checked_at.is.null,health_checked_at.lt."${stale}"`)
+      .order("health_checked_at", { ascending: true, nullsFirst: true })
+      .limit(300);
+  let { data, error } = await query("player_id, simulate_offline, simulated");
+  // Before the demo_screens migration there is no simulated column.
+  if (error) ({ data, error } = await query("player_id, simulate_offline"));
   // Before the panel_health_and_power migration the columns don't exist.
   if (error) return { ...result, skipped: error.message };
   const rows = (data ?? []) as unknown as PanelRow[];
@@ -103,14 +114,15 @@ export async function processHealthChecks(db: SupabaseClient, platform: PlayerPl
   // 1. Observe.
   const observed = new Map<string, Observation>();
   const failedLookup = new Set<string>();
-  if (platform.name === "mock") {
-    for (const r of rows) {
-      const online = !vnnoxOf(r)?.simulate_offline;
-      observed.set(r.id, { online, lastSeenAt: online ? now.toISOString() : undefined });
-    }
-  } else {
-    const withPlayer = rows.filter((r) => vnnoxOf(r)?.player_id);
-    for (const r of rows) if (!vnnoxOf(r)?.player_id) observed.set(r.id, null);
+  const simulated = (r: PanelRow) => platform.name === "mock" || Boolean(vnnoxOf(r)?.simulated);
+  for (const r of rows.filter(simulated)) {
+    const online = !vnnoxOf(r)?.simulate_offline;
+    observed.set(r.id, { online, lastSeenAt: online ? now.toISOString() : undefined });
+  }
+  {
+    const real = rows.filter((r) => !simulated(r));
+    const withPlayer = real.filter((r) => vnnoxOf(r)?.player_id);
+    for (const r of real) if (!vnnoxOf(r)?.player_id) observed.set(r.id, null);
     for (let i = 0; i < withPlayer.length; i += 100) {
       const chunk = withPlayer.slice(i, i + 100);
       let statuses: PlayerStatus[] = [];

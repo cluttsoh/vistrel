@@ -105,7 +105,16 @@ export async function processPanelRegistry(
     // Before the staff_setup migration the columns don't exist: nothing to do.
     return { ...result, skipped: error.message };
   }
-  const rows = (queued ?? []) as unknown as RegistryRow[];
+  let rows = (queued ?? []) as unknown as RegistryRow[];
+  // Demo screens are never sent to NovaStar: they stay simulated.
+  const demo = await demoPanelIds(db, rows.map((r) => r.panel_id));
+  if (demo.size > 0) {
+    await db
+      .from("panel_vnnox")
+      .update({ registration: "simulated", registration_error: null, registered_at: now.toISOString() })
+      .in("panel_id", [...demo]);
+    rows = rows.filter((r) => !demo.has(r.panel_id));
+  }
   if (rows.length > 0) {
     const serials = rows.map((r) => r.panels!.serial_number);
     let players: RegisteredPlayer[] | undefined;
@@ -133,7 +142,9 @@ export async function processPanelRegistry(
     .eq("panels.vendor", "novastar")
     .or(`checked_at.is.null,checked_at.lt."${stale}"`)
     .limit(500);
-  const waiting = (unbound ?? []) as unknown as RegistryRow[];
+  const unboundRows = (unbound ?? []) as unknown as RegistryRow[];
+  const demoUnbound = await demoPanelIds(db, unboundRows.map((r) => r.panel_id));
+  const waiting = unboundRows.filter((r) => !demoUnbound.has(r.panel_id));
   if (waiting.length === 0) return result;
 
   const found: PlayerSummary[] = [];
@@ -161,4 +172,12 @@ export async function processPanelRegistry(
   const notFound = waiting.filter((r) => !matches.has(r.panels!.serial_number)).map((r) => r.panel_id);
   if (notFound.length > 0) await db.from("panel_vnnox").update({ checked_at: now.toISOString() }).in("panel_id", notFound);
   return result;
+}
+
+/** Panels staff marked as demo screens (none before the demo_screens migration). */
+async function demoPanelIds(db: SupabaseClient, panelIds: string[]): Promise<Set<string>> {
+  if (panelIds.length === 0) return new Set();
+  const { data, error } = await db.from("panel_vnnox").select("panel_id").eq("simulated", true).in("panel_id", panelIds);
+  if (error) return new Set();
+  return new Set((data ?? []).map((r) => r.panel_id as string));
 }

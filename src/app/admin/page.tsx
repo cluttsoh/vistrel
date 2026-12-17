@@ -143,7 +143,7 @@ export default async function FleetOverview() {
           state={live ? "Live" : "Practice mode"}
           tone={live ? "ok" : "off"}
           value={live ? "Live" : "Mock"}
-          sub={process.env.VNNOX_APP_KEY ? "Keys set. Go live after enterprise approval and a bound panel." : "Add the VNNOX keys in Netlify settings."}
+          sub={process.env.VNNOX_APP_KEY ? "Keys set and NovaStar approved. Go live once a real panel is linked." : "Add the VNNOX keys in Netlify settings."}
         />
       </div>
 

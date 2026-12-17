@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { MockPlayerPlatform } from "../vnnox/mock";
+import { RoutedPlayerPlatform } from "../vnnox/routed";
 import { processPublishQueue, retryDelayMs, type PublishJob } from "./worker";
 
 // Tiny fake of the parts of the Supabase client the worker uses.
-function fakeDb(jobs: PublishJob[], playerIds: Record<string, string>) {
+function fakeDb(jobs: PublishJob[], playerIds: Record<string, string>, demo: string[] = []) {
   const updates: { id: string; values: Record<string, unknown> }[] = [];
   const db = {
     rpc: async () => ({ data: jobs, error: null }),
@@ -16,7 +17,10 @@ function fakeDb(jobs: PublishJob[], playerIds: Record<string, string>) {
       select: () => ({
         eq: (_col: string, panelId: string) => ({
           maybeSingle: async () => ({
-            data: table === "panel_vnnox" && playerIds[panelId] ? { player_id: playerIds[panelId] } : null,
+            data:
+              table === "panel_vnnox" && (playerIds[panelId] || demo.includes(panelId))
+                ? { player_id: playerIds[panelId] ?? null, simulated: demo.includes(panelId) }
+                : null,
             error: null,
           }),
           order: async () => ({ data: [], error: null }),
@@ -61,6 +65,14 @@ describe("publish worker", () => {
     const res = await processPublishQueue(db, live as never);
     expect(res.failed).toBe(1);
     expect(updates[0].values.status).toBe("failed");
+  });
+
+  it("in live mode, sends demo screens to the mock and real ones to VNNOX", async () => {
+    const live = new RoutedPlayerPlatform(Object.assign(new MockPlayerPlatform(), { name: "vnnox" as const }));
+    const { db } = fakeDb([job({})], {}, ["panel-1"]);
+    const res = await processPublishQueue(db, live);
+    expect(res.succeeded).toBe(1);
+    expect(live.mock.players.get("mock-panel-1")?.brightness).toBe(30);
   });
 
   it("in mock mode, stands in for screens that have no player yet", async () => {
