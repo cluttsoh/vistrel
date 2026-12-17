@@ -128,7 +128,7 @@ export default async function TenantHome(props: PageProps<"/o/[slug]">) {
               ? `${pending.toReview === 1 ? "A suggestion is" : "Suggestions are"} waiting for your OK.`
               : `${pending.mine === 1 ? "Your suggestion is" : "Your suggestions are"} waiting for an editor.`}
           </span>
-          <span className="font-semibold text-[#6B2FD0]">{pending.toReview > 0 ? "Review" : "See status"} →</span>
+          <span className="font-semibold text-violet-ink">{pending.toReview > 0 ? "Review" : "See status"} →</span>
         </Link>
       )}
 

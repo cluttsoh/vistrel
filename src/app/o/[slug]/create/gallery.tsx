@@ -105,7 +105,7 @@ export function Gallery({ slug, brand, sizes, designs, urls, shelf, canCreate, t
       )}
 
       {openPack && (
-        <section className="overflow-hidden rounded-3xl border border-[#EADBC6] bg-[#FBF6EF] p-5 shadow-[var(--shadow-card)] sm:p-6">
+        <section className="overflow-hidden rounded-3xl border border-warm-line bg-warm p-5 shadow-[var(--shadow-card)] sm:p-6">
           <div className="mb-4 flex flex-wrap items-end justify-between gap-4">
             <div className="max-w-xl">
               <p className="text-xs font-semibold uppercase tracking-[0.2em] text-amber-200/80">Seasonal packs</p>
