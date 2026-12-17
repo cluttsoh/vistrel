@@ -11,7 +11,7 @@ describe("scenery shelf", () => {
   it("puts every entry in a known group with starting colours", () => {
     for (const s of SCENERY) {
       expect(SCENERY_GROUPS).toContain(s.group);
-      expect(s.colors(DEFAULT_BRAND).length).toBeGreaterThan(0);
+      expect(s.colors({ ...DEFAULT_BRAND, name: "Test church" }).length).toBeGreaterThan(0);
     }
   });
 
