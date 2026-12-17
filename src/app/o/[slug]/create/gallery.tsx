@@ -105,7 +105,7 @@ export function Gallery({ slug, brand, sizes, designs, urls, shelf, canCreate, t
       )}
 
       {openPack && (
-        <section className="overflow-hidden rounded-3xl border border-line bg-gradient-to-br from-[#2A1A10] via-midnight-2 to-midnight-2 p-5 sm:p-6">
+        <section className="overflow-hidden rounded-3xl border border-[#EADBC6] bg-[#FBF6EF] p-5 shadow-[var(--shadow-card)] sm:p-6">
           <div className="mb-4 flex flex-wrap items-end justify-between gap-4">
             <div className="max-w-xl">
               <p className="text-xs font-semibold uppercase tracking-[0.2em] text-amber-200/80">Seasonal packs</p>
@@ -128,7 +128,7 @@ export function Gallery({ slug, brand, sizes, designs, urls, shelf, canCreate, t
                   <input type="hidden" name="slug" value={slug} />
                   <input type="hidden" name="pack" value={openPack.id} />
                   <input type="hidden" name="size" value={size.key} />
-                  <button className="min-h-10 rounded-full bg-cloud px-5 text-sm font-semibold text-midnight hover:opacity-90">
+                  <button className="min-h-10 rounded-full bg-cloud px-5 text-sm font-semibold text-white hover:opacity-90">
                     Add all {openPack.templates.length} to my designs
                   </button>
                 </form>

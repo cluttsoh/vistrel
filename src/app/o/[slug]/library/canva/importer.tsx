@@ -90,10 +90,10 @@ export function CanvaImporter({ slug, orgId, designs, imported, sizes, places, d
       {selected && (
         <Card className="mb-6">
           <div className="grid gap-5 md:grid-cols-[180px_1fr]">
-            <div className="flex aspect-[3/4] items-center justify-center overflow-hidden rounded-lg bg-black">
+            <div className="flex aspect-[4/5] items-center justify-center overflow-hidden rounded-lg bg-midnight-3 p-3">
               {selected.thumbnail && (
                 // eslint-disable-next-line @next/next/no-img-element
-                <img src={selected.thumbnail.url} alt="" className="h-full w-full object-contain" />
+                <img src={selected.thumbnail.url} alt="" className="max-h-full max-w-full rounded-[3px] object-contain shadow-[0_12px_22px_-10px_rgba(16,24,48,0.55)]" />
               )}
             </div>
             <div className="space-y-4">
@@ -194,15 +194,15 @@ export function CanvaImporter({ slug, orgId, designs, imported, sizes, places, d
                 selected?.id === d.id ? "border-cloud" : "border-line"
               }`}
             >
-              <div className="relative flex aspect-[3/4] items-center justify-center bg-black">
+              <div className="relative flex aspect-[4/5] items-center justify-center bg-midnight-3 p-3">
                 {d.thumbnail ? (
                   // eslint-disable-next-line @next/next/no-img-element
-                  <img src={d.thumbnail.url} alt="" className="h-full w-full object-contain" loading="lazy" />
+                  <img src={d.thumbnail.url} alt="" className="max-h-full max-w-full rounded-[3px] object-contain shadow-[0_12px_22px_-10px_rgba(16,24,48,0.55)]" loading="lazy" />
                 ) : (
                   <span className="text-xs text-muted">No preview</span>
                 )}
                 {imported[d.id] && (
-                  <span className="absolute left-2 top-2 rounded bg-black/70 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide">
+                  <span className="absolute left-2 top-2 rounded bg-black/70 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-white">
                     In library
                   </span>
                 )}

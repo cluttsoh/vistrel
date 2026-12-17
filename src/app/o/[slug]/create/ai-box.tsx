@@ -82,7 +82,7 @@ export function AiBox({ slug, sizes, configured, canCreate, used, limit, needsAp
   };
 
   return (
-    <section className="overflow-hidden rounded-3xl border border-line bg-gradient-to-br from-[#14233F] via-midnight-2 to-midnight-2 p-5 sm:p-6">
+    <section className="overflow-hidden rounded-3xl border border-line bg-midnight-2 p-5 shadow-[var(--shadow-card)] sm:p-6">
       <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
         <div className="max-w-2xl">
           <p className="text-xs font-semibold uppercase tracking-[0.2em] text-sky-200/80">AI graphics</p>
