@@ -1,16 +1,18 @@
 import Link from "next/link";
 import type { ComponentProps, ReactNode } from "react";
 
-export function Logo({ className = "h-7 w-auto" }: { className?: string }) {
+export function Logo({ className = "h-7 w-auto", tone = "dark" }: { className?: string; tone?: "dark" | "light" }) {
   // Official lockup from the brand pack; never retype the wordmark.
+  // tone = the background it sits on.
+  const src = tone === "light" ? "/brand/vistrel-cloud-on-light.svg" : "/brand/vistrel-cloud-on-dark.svg";
   // eslint-disable-next-line @next/next/no-img-element
-  return <img src="/brand/vistrel-cloud-on-dark.svg" alt="Vistrel Cloud" className={className} />;
+  return <img src={src} alt="Vistrel Cloud" className={className} />;
 }
 
 const buttonStyles = {
-  primary: "bg-cloud text-white hover:bg-cloud-hover",
-  secondary: "border border-line bg-midnight-3 text-snow hover:border-cloud",
-  danger: "bg-red-600 text-white hover:bg-red-500",
+  primary: "bg-cloud text-white shadow-[0_10px_20px_-12px_rgba(59,107,255,0.8)] hover:bg-cloud-hover",
+  secondary: "border border-line bg-midnight-2 text-snow shadow-[var(--shadow-card)] hover:border-cloud",
+  danger: "bg-danger-soft text-danger-ink hover:brightness-95",
   ghost: "text-muted hover:text-snow",
 } as const;
 
@@ -23,7 +25,7 @@ export function Button({
 }: ComponentProps<"button"> & { variant?: Variant }) {
   return (
     <button
-      className={`inline-flex min-h-11 items-center justify-center gap-2 rounded-lg px-4 text-sm font-semibold transition disabled:opacity-50 ${buttonStyles[variant]} ${className}`}
+      className={`inline-flex min-h-11 items-center justify-center gap-2 rounded-xl px-4 text-sm font-semibold transition disabled:opacity-50 ${buttonStyles[variant]} ${className}`}
       {...props}
     />
   );
@@ -36,22 +38,34 @@ export function ButtonLink({
 }: ComponentProps<typeof Link> & { variant?: Variant }) {
   return (
     <Link
-      className={`inline-flex min-h-11 items-center justify-center gap-2 rounded-lg px-4 text-sm font-semibold transition ${buttonStyles[variant]} ${className}`}
+      className={`inline-flex min-h-11 items-center justify-center gap-2 rounded-xl px-4 text-sm font-semibold transition ${buttonStyles[variant]} ${className}`}
       {...props}
     />
   );
 }
 
 export function Card({ children, className = "" }: { children: ReactNode; className?: string }) {
-  return <div className={`rounded-2xl border border-line bg-midnight-2 p-5 ${className}`}>{children}</div>;
+  return <div className={`rounded-2xl border border-line bg-midnight-2 p-5 shadow-[var(--shadow-card)] ${className}`}>{children}</div>;
 }
 
-export function PageHeader({ title, subtitle, action }: { title: string; subtitle?: string; action?: ReactNode }) {
+export function PageHeader({
+  title,
+  subtitle,
+  action,
+  eyebrow,
+}: {
+  title: string;
+  subtitle?: string;
+  action?: ReactNode;
+  /** Small spaced capitals above the title, e.g. the date. */
+  eyebrow?: string;
+}) {
   return (
-    <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
-      <div>
-        <h1 className="text-2xl font-bold sm:text-3xl">{title}</h1>
-        {subtitle && <p className="mt-1 text-sm text-muted">{subtitle}</p>}
+    <div className="mb-7 flex flex-wrap items-end justify-between gap-4">
+      <div className="min-w-0">
+        {eyebrow && <p className="text-xs font-semibold uppercase tracking-[0.08em] text-cloud">{eyebrow}</p>}
+        <h1 className={`${eyebrow ? "mt-1.5 " : ""}text-[28px] font-bold leading-tight tracking-[-0.015em] sm:text-[34px]`}>{title}</h1>
+        {subtitle && <p className="mt-1.5 max-w-2xl text-[15px] text-muted">{subtitle}</p>}
       </div>
       {action}
     </div>
@@ -63,7 +77,7 @@ export function Field({ label, hint, ...props }: ComponentProps<"input"> & { lab
     <label className="block text-sm">
       <span className="mb-1 block font-medium text-silver">{label}</span>
       <input
-        className="min-h-11 w-full rounded-lg border border-line bg-midnight px-3 text-snow placeholder:text-muted focus:border-cloud focus:outline-none"
+        className="min-h-11 w-full rounded-xl border border-line bg-midnight-2 px-3 text-snow placeholder:text-muted focus:border-cloud focus:outline-none"
         {...props}
       />
       {hint && <span className="mt-1 block text-xs text-muted">{hint}</span>}
@@ -76,7 +90,7 @@ export function Select({ label, children, ...props }: ComponentProps<"select"> &
     <label className="block text-sm">
       <span className="mb-1 block font-medium text-silver">{label}</span>
       <select
-        className="min-h-11 w-full rounded-lg border border-line bg-midnight px-3 text-snow focus:border-cloud focus:outline-none"
+        className="min-h-11 w-full rounded-xl border border-line bg-midnight-2 px-3 text-snow focus:border-cloud focus:outline-none"
         {...props}
       >
         {children}
@@ -105,11 +119,11 @@ export function StatusDot({ status, label }: { status: keyof typeof dot; label?:
 
 export function Notice({ tone = "info", children }: { tone?: "info" | "error" | "warn"; children: ReactNode }) {
   const tones = {
-    info: "border-cloud/40 bg-cloud/10 text-silver",
+    info: "border-cloud/30 bg-cloud/10 text-silver",
     error: "border-red-500/40 bg-red-500/10 text-red-200",
-    warn: "border-amber-400/40 bg-amber-400/10 text-amber-100",
+    warn: "border-amber-400/50 bg-amber-400/10 text-amber-100",
   };
-  return <div className={`rounded-lg border px-4 py-3 text-sm ${tones[tone]}`}>{children}</div>;
+  return <div className={`rounded-xl border px-4 py-3 text-sm ${tones[tone]}`}>{children}</div>;
 }
 
 export function ComingSoon({ title, children }: { title: string; children: ReactNode }) {

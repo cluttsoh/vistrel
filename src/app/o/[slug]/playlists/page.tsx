@@ -118,7 +118,7 @@ export default async function PlaylistsPage(props: PageProps<"/o/[slug]/playlist
                             />
                           )}
                           {waiting.get(p.id) ? (
-                            <span className="rounded bg-amber-400/90 px-1.5 py-0.5 text-[11px] font-semibold text-midnight">
+                            <span className="rounded bg-amber-400/90 px-1.5 py-0.5 text-[11px] font-semibold text-night">
                               {waiting.get(p.id)} suggested change{waiting.get(p.id) === 1 ? "" : "s"}
                             </span>
                           ) : null}

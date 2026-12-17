@@ -142,7 +142,7 @@ export default async function PanelsPage(props: PageProps<"/o/[slug]/panels">) {
                     </div>
                   )}
                 </div>
-                <div className="mt-4 rounded-xl bg-gradient-to-b from-midnight-3 to-midnight p-4">
+                <div className="mt-4 rounded-xl stage p-4">
                   <div className="mx-auto flex items-end gap-1" style={{ maxWidth: Math.min(640, 150 * ordered.length) }}>
                     {ordered.map((m) => {
                       const s = screenById.get(m.panelId);

@@ -3,7 +3,7 @@
 export function ApprovalBadge({ status, note }: { status?: string | null; note?: string | null }) {
   if (status === "pending") {
     return (
-      <span className="inline-block rounded bg-amber-400/90 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-midnight">
+      <span className="inline-block rounded bg-amber-400/90 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-night">
         Waiting for approval
       </span>
     );

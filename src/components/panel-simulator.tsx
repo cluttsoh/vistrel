@@ -44,6 +44,10 @@ interface Props {
   takeover?: { url: string; label: string; offsetPx: number; canvasWidthPx: number } | null;
   /** Show the caption under the screen. */
   caption?: boolean;
+  /** "stage": matte black hardware casing for the lobby stage on Home. */
+  look?: "default" | "stage";
+  /** The screen isn't answering: mark it (it keeps its last picture). */
+  off?: boolean;
   className?: string;
 }
 
@@ -87,6 +91,8 @@ export function PanelSimulator({
   designParts = NO_PARTS,
   takeover,
   caption = true,
+  look = "default",
+  off = false,
   className = "",
 }: Props) {
   // null until mounted: time-based output must not be rendered on the server.
@@ -135,7 +141,11 @@ export function PanelSimulator({
   return (
     <figure className={className}>
       <div
-        className={`relative mx-auto overflow-hidden rounded-xl bg-black shadow-[0_20px_40px_-20px_rgba(0,0,0,0.8)] ${takeover ? "ring-2 ring-red-500" : "ring-1 ring-white/10"}`}
+        className={`relative mx-auto overflow-hidden bg-[#050505] ${
+          look === "stage"
+            ? "rounded-[3px] shadow-[0_14px_26px_-8px_rgba(30,18,8,0.55),0_0_0_1px_rgba(0,0,0,0.6)]"
+            : "rounded-xl shadow-[0_20px_40px_-20px_rgba(0,0,0,0.6)]"
+        } ${takeover ? "ring-2 ring-red-500" : look === "stage" ? "" : "ring-1 ring-black/10"}`}
         style={{ aspectRatio: `${widthPx} / ${heightPx}` }}
       >
         {previous && (
@@ -164,6 +174,11 @@ export function PanelSimulator({
           <div className="absolute inset-0 flex items-center justify-center p-4 text-center text-xs text-white/50">
             {state.list ? "This playlist is empty" : "Nothing planned. Set a default playlist so this screen is never blank."}
           </div>
+        )}
+        {off && (
+          <span className="absolute inset-x-0 top-2 mx-auto w-max rounded-full bg-[#C2361B] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white">
+            Offline
+          </span>
         )}
         {/* LED pixel texture, so the preview reads as a panel rather than a photo. */}
         <div

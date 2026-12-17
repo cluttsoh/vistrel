@@ -366,7 +366,7 @@ export function EmergencyConsole({ slug, orgId, orgName, timeZone, canEdit, outp
       {!live && (
         <aside className="space-y-2 lg:sticky lg:top-4 lg:self-start">
           <h2 className="text-sm font-semibold uppercase tracking-widest text-muted">Preview</h2>
-          <div className="rounded-2xl bg-gradient-to-b from-midnight-3 to-midnight p-4">
+          <div className="rounded-2xl stage p-4">
             <DesignPreview
               doc={previewDoc}
               brand={brand}

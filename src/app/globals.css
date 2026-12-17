@@ -3,9 +3,9 @@
 /* Vistrel brand tokens (see /mnt/project-files/Vistrel_Brand_Pack/Brand_Board/AI_Brand_Reference.md) */
 @theme {
   --color-midnight: #0a0f1a;
-  --color-midnight-2: #111827;
-  --color-midnight-3: #1a2233;
-  --color-line: #263046;
+  --color-midnight-2: #121a2b;
+  --color-midnight-3: #1a2440;
+  --color-line: #1c2538;
   --color-cloud: #3b6bff;
   --color-cloud-hover: #5580ff;
   --color-cyan: #00c6ff;
@@ -14,7 +14,15 @@
   --color-teal: #00dccb;
   --color-silver: #e6e8ef;
   --color-snow: #f5f7fa;
-  --color-muted: #9aa3b8;
+  --color-muted: #8d97ab;
+  /* Fixed dark ink for text on bright chips (amber, yellow); never re-themed. */
+  --color-night: #0a0f1a;
+  --color-danger: #c2361b;
+  --color-danger-soft: #3a1712;
+  --color-danger-ink: #ffb4a6;
+
+  --shadow-card: 0 1px 0 rgba(255, 255, 255, 0.02) inset;
+  --shadow-lift: 0 18px 40px -24px rgba(0, 0, 0, 0.8);
 
   --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
   --font-display: var(--font-montserrat), var(--font-inter), ui-sans-serif, sans-serif;
@@ -34,6 +42,57 @@ h2,
 h3 {
   font-family: var(--font-display);
   letter-spacing: -0.01em;
+}
+
+/*
+ * Church portal: light "Cloud" theme. The app's colour tokens are re-pointed
+ * inside .theme-church, so every page under /o/[slug] turns light without
+ * per-page changes. Staff admin keeps the dark Midnight look.
+ */
+.theme-church {
+  color-scheme: light;
+  --color-midnight: #f4f6fa;
+  --color-midnight-2: #ffffff;
+  --color-midnight-3: #eef1f7;
+  --color-line: #e3e7ef;
+  --color-cloud: #3b6bff;
+  --color-cloud-hover: #2a55e0;
+  --color-cyan: #0b7fb3;
+  --color-snow: #0e1424;
+  --color-silver: #2a3245;
+  --color-muted: #5b6478;
+  --color-danger-soft: #fbe9e4;
+  --color-danger-ink: #a72d17;
+  /* Tailwind's light tints were picked for text on dark; darken them here. */
+  --color-red-100: #a72d17;
+  --color-red-200: #a72d17;
+  --color-red-300: #b3301a;
+  --color-red-600: #c2361b;
+  --color-red-700: #b3301a;
+  --color-amber-100: #7a4a00;
+  --color-amber-200: #8a5300;
+  --color-amber-300: #8a5300;
+  --color-emerald-300: #1d7a45;
+  --color-emerald-400: #2e9a5b;
+  --color-sky-200: #2a55e0;
+
+  --shadow-card: 0 1px 2px rgba(16, 24, 48, 0.06), 0 8px 24px -18px rgba(16, 24, 48, 0.25);
+  --shadow-lift: 0 1px 2px rgba(16, 24, 48, 0.06), 0 18px 40px -24px rgba(16, 24, 48, 0.35);
+  background: var(--color-midnight);
+  color: var(--color-snow);
+}
+.theme-church .border-line {
+  border-color: var(--color-line);
+}
+
+/* The lobby "stage": warm wall and floor that panel previews stand in. */
+.stage {
+  background:
+    radial-gradient(45% 70% at 50% 0%, rgba(255, 246, 228, 0.95), rgba(255, 246, 228, 0)),
+    linear-gradient(180deg, #efe5d8 0%, #e8dccc 78%, #c9b59c 78%, #d8c7b1 100%);
+}
+.stage-floor-glow {
+  background: radial-gradient(closest-side, rgba(255, 190, 110, 0.45), rgba(255, 190, 110, 0));
 }
 
 /* Thin spectrum line used under headers, echoing the logo's cyan-to-magenta V. */

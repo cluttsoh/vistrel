@@ -123,7 +123,7 @@ export default async function SchedulePage(props: PageProps<"/o/[slug]/schedule"
               key={s.id}
               href={`/o/${slug}/schedule?${new URLSearchParams({ screen: s.id, day })}`}
               className={`inline-flex min-h-11 items-center rounded-full px-4 text-sm font-semibold ${
-                s.id === screen.id ? "bg-snow text-midnight" : "border border-line text-muted hover:text-snow"
+                s.id === screen.id ? "bg-cloud text-white shadow-[0_8px_16px_-10px_rgba(59,107,255,0.8)]" : "border border-line text-muted hover:text-snow"
               }`}
             >
               {s.name}

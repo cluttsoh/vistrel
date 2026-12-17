@@ -132,12 +132,12 @@ export default async function LibraryPage(props: PageProps<"/o/[slug]/library">)
             return (
               <li key={m.id}>
                 <Card className="overflow-hidden p-0">
-                  <div className="relative flex aspect-[3/4] items-center justify-center bg-black">
+                  <div className="relative flex aspect-[4/5] items-center justify-center bg-midnight-3 p-4">
                     {url && m.kind === "video" ? (
-                      <video src={url} className="h-full w-full object-contain" muted playsInline preload="metadata" />
+                      <video src={url} className="max-h-full max-w-full rounded-[3px] bg-black object-contain shadow-[0_12px_22px_-10px_rgba(16,24,48,0.55)]" muted playsInline preload="metadata" />
                     ) : url ? (
                       // eslint-disable-next-line @next/next/no-img-element
-                      <img src={url} alt={m.title ?? ""} className="h-full w-full object-contain" loading="lazy" />
+                      <img src={url} alt={m.title ?? ""} className="max-h-full max-w-full rounded-[3px] object-contain shadow-[0_12px_22px_-10px_rgba(16,24,48,0.55)]" loading="lazy" />
                     ) : (
                       <span className="text-xs text-muted">File missing</span>
                     )}
@@ -145,7 +145,7 @@ export default async function LibraryPage(props: PageProps<"/o/[slug]/library">)
                       <ApprovalBadge status={m.approval_status} note={m.review_note} />
                     </span>
                     {m.kind === "video" && (
-                      <span className="absolute left-2 top-2 rounded bg-black/70 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide">
+                      <span className="absolute left-2 top-2 rounded bg-black/70 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-white">
                         Video{m.duration_ms ? ` · ${Math.round(m.duration_ms / 1000)}s` : ""}
                       </span>
                     )}
@@ -181,7 +181,7 @@ export default async function LibraryPage(props: PageProps<"/o/[slug]/library">)
                         <input type="hidden" name="slug" value={slug} />
                         <input type="hidden" name="id" value={m.id} />
                         <input type="hidden" name="return" value={`/o/${slug}/library`} />
-                        <button name="decision" value="approve" className="min-h-9 rounded-md bg-cloud px-3 text-xs font-semibold text-midnight">
+                        <button name="decision" value="approve" className="min-h-9 rounded-lg bg-cloud px-3 text-xs font-semibold text-white">
                           Approve
                         </button>
                         <Link href={`/o/${slug}/approvals`} className="min-h-9 content-center text-xs text-muted hover:text-snow">

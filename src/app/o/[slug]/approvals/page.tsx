@@ -115,7 +115,7 @@ export default async function ApprovalsPage(props: PageProps<"/o/[slug]/approval
               <img src={url} alt="" className="h-full w-full object-cover" />
             )}
             {url && t?.kind === "video" && <video src={url} className="h-full w-full object-cover" muted preload="metadata" />}
-            {t?.approval_status === "pending" && <span className="absolute inset-x-0 bottom-0 bg-amber-400 text-center text-[8px] font-bold text-midnight">NEW</span>}
+            {t?.approval_status === "pending" && <span className="absolute inset-x-0 bottom-0 bg-amber-400 text-center text-[8px] font-bold text-night">NEW</span>}
           </div>
         );
       })}
@@ -174,7 +174,7 @@ export default async function ApprovalsPage(props: PageProps<"/o/[slug]/approval
                   <form action={reviewRequest}>
                     <input type="hidden" name="slug" value={slug} />
                     <input type="hidden" name="id" value={r.id} />
-                    <button name="decision" value="approve" className="min-h-10 rounded-md bg-cloud px-4 text-sm font-semibold text-midnight">
+                    <button name="decision" value="approve" className="min-h-10 rounded-md bg-cloud px-4 text-sm font-semibold text-white">
                       Approve and publish
                     </button>
                   </form>
@@ -201,12 +201,12 @@ export default async function ApprovalsPage(props: PageProps<"/o/[slug]/approval
                 return (
                   <li key={m.id}>
                     <Card className="overflow-hidden p-0">
-                      <div className="flex aspect-[3/4] items-center justify-center bg-black">
+                      <div className="flex aspect-[4/5] items-center justify-center bg-midnight-3 p-3">
                         {url && m.kind === "video" ? (
-                          <video src={url} className="h-full w-full object-contain" muted playsInline controls preload="metadata" />
+                          <video src={url} className="max-h-full max-w-full rounded-[3px] object-contain shadow-[0_12px_22px_-10px_rgba(16,24,48,0.55)]" muted playsInline controls preload="metadata" />
                         ) : url ? (
                           // eslint-disable-next-line @next/next/no-img-element
-                          <img src={url} alt={m.title ?? ""} className="h-full w-full object-contain" />
+                          <img src={url} alt={m.title ?? ""} className="max-h-full max-w-full rounded-[3px] object-contain shadow-[0_12px_22px_-10px_rgba(16,24,48,0.55)]" />
                         ) : (
                           <span className="text-xs text-muted">File missing</span>
                         )}
@@ -218,7 +218,7 @@ export default async function ApprovalsPage(props: PageProps<"/o/[slug]/approval
                         <form action={reviewMedia}>
                           <input type="hidden" name="slug" value={slug} />
                           <input type="hidden" name="id" value={m.id} />
-                          <button name="decision" value="approve" className="min-h-10 w-full rounded-md bg-cloud text-sm font-semibold text-midnight">
+                          <button name="decision" value="approve" className="min-h-10 w-full rounded-md bg-cloud text-sm font-semibold text-white">
                             Approve
                           </button>
                         </form>
@@ -263,7 +263,7 @@ export default async function ApprovalsPage(props: PageProps<"/o/[slug]/approval
                   <span
                     className={`rounded px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide ${
                       r.status === "pending"
-                        ? "bg-amber-400/90 text-midnight"
+                        ? "bg-amber-400/90 text-night"
                         : r.status === "approved"
                           ? "bg-emerald-600 text-white"
                           : r.status === "rejected"

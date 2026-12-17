@@ -307,11 +307,11 @@ export function PlaylistEditor({
                         <video src={m.url} className="h-full w-full object-cover" muted preload="metadata" />
                       )}
                       {m.pending && (
-                        <span className="absolute inset-x-0 top-0 bg-amber-400/90 px-1 py-0.5 text-[9px] font-semibold text-midnight">
+                        <span className="absolute inset-x-0 top-0 bg-amber-400/90 px-1 py-0.5 text-[9px] font-semibold text-night">
                           Waiting
                         </span>
                       )}
-                      <span className="absolute inset-x-0 bottom-0 bg-black/70 px-1 py-0.5 text-[10px] font-semibold opacity-0 group-hover:opacity-100">
+                      <span className="absolute inset-x-0 bottom-0 bg-black/70 px-1 py-0.5 text-[10px] font-semibold text-white opacity-0 group-hover:opacity-100">
                         + Add
                       </span>
                     </button>
