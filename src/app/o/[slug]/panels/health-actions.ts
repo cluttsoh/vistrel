@@ -16,12 +16,12 @@ type Ctx = Awaited<ReturnType<typeof loadOrg>>;
 async function ownScreen(ctx: Ctx, panelId: string) {
   const { data } = await ctx.supabase
     .from("panels")
-    .select("id, vendor, friendly_name, serial_number")
+    .select("id, vendor, friendly_name, serial_number, campus_id")
     .eq("id", panelId)
     .eq("org_id", ctx.org.id)
     .maybeSingle();
   if (!data) throw new Error("Screen not found.");
-  return data as { id: string; vendor: string; friendly_name: string | null; serial_number: string };
+  return data as { id: string; vendor: string; friendly_name: string | null; serial_number: string; campus_id: string | null };
 }
 
 function back(slug: string, id: string, key: "notice" | "error", text: string): never {
@@ -59,6 +59,7 @@ export async function controlScreen(formData: FormData) {
   const ctx = await loadOrg(slug);
   if (!ctx.canManage) back(slug, id, "error", "Only owners and admins can control screens.");
   const panel = await ownScreen(ctx, id);
+  if (!ctx.canManageScreen(panel.campus_id)) back(slug, id, "error", "Only owners and admins for this screen's campus can control it.");
   if (panel.vendor !== "novastar") back(slug, id, "error", "Controls for this panel model are coming soon.");
 
   if (action === "brightness") {
@@ -85,6 +86,7 @@ export async function takeSnapshot(formData: FormData) {
   const ctx = await loadOrg(slug);
   if (!ctx.canEdit) back(slug, id, "error", "Only editors can take snapshots.");
   const panel = await ownScreen(ctx, id);
+  if (!ctx.canPublish(panel.campus_id)) back(slug, id, "error", "Only editors for this screen's campus can take snapshots.");
   if (panel.vendor !== "novastar") back(slug, id, "error", "Snapshots for this panel model are coming soon.");
 
   const admin = createAdminClient();
@@ -124,13 +126,15 @@ export async function savePowerRules(input: SavePowerRulesInput): Promise<{ erro
   if (!ctx.canManage) return { error: "Only owners and admins can change screen times." };
   const panel = await ownScreen(ctx, input.panelId).catch(() => null);
   if (!panel) return { error: "Screen not found." };
+  if (!ctx.canManageScreen(panel.campus_id)) return { error: "Only owners and admins for this screen's campus can change its times." };
   const { rules, error } = validateRules(input.rules);
   if (!rules) return { error };
 
   let targets = [panel.id];
   if (input.allScreens) {
-    const { data } = await ctx.supabase.from("panels").select("id").eq("org_id", ctx.org.id).eq("vendor", "novastar");
-    targets = (data ?? []).map((p) => p.id as string);
+    const { data } = await ctx.supabase.from("panels").select("id, campus_id").eq("org_id", ctx.org.id).eq("vendor", "novastar");
+    // "Every screen" means every screen this person manages.
+    targets = (data ?? []).filter((p) => ctx.canManageScreen((p.campus_id as string | null) ?? null)).map((p) => p.id as string);
   }
 
   for (const target of targets) {

@@ -587,6 +587,108 @@ delete from public.campuses where id in ('ac000000-0000-0000-0000-000000000001',
 delete from public.audit_log where org_id = 'a0000000-0000-0000-0000-000000000000';
 
 -- ---------------------------------------------------------------------------
+-- Campus admins and editors manage only their own campus
+-- ---------------------------------------------------------------------------
+select set_config('request.jwt.claim.sub', '', true);
+insert into auth.users (id, email) values
+  ('00000000-0000-0000-0000-000000000012', 'na@north.test'),   -- Alpha North admin
+  ('00000000-0000-0000-0000-000000000013', 'ne@north.test');   -- Alpha North editor
+insert into public.campuses (id, org_id, name) values
+  ('ac000000-0000-0000-0000-000000000001', 'a0000000-0000-0000-0000-000000000000', 'North'),
+  ('ac000000-0000-0000-0000-000000000002', 'a0000000-0000-0000-0000-000000000000', 'South');
+insert into public.memberships (org_id, user_id, campus_id, role) values
+  ('a0000000-0000-0000-0000-000000000000', '00000000-0000-0000-0000-000000000012', 'ac000000-0000-0000-0000-000000000001', 'admin'),
+  ('a0000000-0000-0000-0000-000000000000', '00000000-0000-0000-0000-000000000013', 'ac000000-0000-0000-0000-000000000001', 'editor');
+insert into public.panels (id, org_id, campus_id, serial_number, friendly_name, width_px, height_px) values
+  ('a1000000-0000-0000-0000-000000000001', 'a0000000-0000-0000-0000-000000000000', 'ac000000-0000-0000-0000-000000000001', 'TU-NORTH-1', 'North lobby', 640, 1920),
+  ('a1000000-0000-0000-0000-000000000002', 'a0000000-0000-0000-0000-000000000000', 'ac000000-0000-0000-0000-000000000002', 'TU-SOUTH-1', 'South lobby', 640, 1920);
+insert into public.invitations (org_id, email, role, campus_id) values
+  ('a0000000-0000-0000-0000-000000000000', 'south-vol@new.test', 'contributor', 'ac000000-0000-0000-0000-000000000002');
+
+set local role authenticated;
+-- North admin: North's screens only.
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000012', true);
+update public.panels set friendly_name = 'North foyer' where id = 'a1000000-0000-0000-0000-000000000001';
+update public.panels set friendly_name = 'pwned' where id in ('a1000000-0000-0000-0000-000000000002', 'a1000000-0000-0000-0000-000000000000');
+select _t.expect_count($q$select 1 from public.panels where friendly_name = 'North foyer'$q$, 1);
+select _t.expect_count($q$select 1 from public.panels where friendly_name = 'pwned'$q$, 0);
+select _t.expect_error($q$
+  update public.panels set campus_id = 'ac000000-0000-0000-0000-000000000002' where id = 'a1000000-0000-0000-0000-000000000001'$q$, '42501');
+insert into public.panel_power_rules (org_id, panel_id, action, at_time)
+values ('a0000000-0000-0000-0000-000000000000', 'a1000000-0000-0000-0000-000000000001', 'off', '22:00');
+select _t.expect_error($q$
+  insert into public.panel_power_rules (org_id, panel_id, action, at_time)
+  values ('a0000000-0000-0000-0000-000000000000', 'a1000000-0000-0000-0000-000000000002', 'off', '22:00')$q$, '42501');
+-- Groups: a North group of North screens; not South's screens, not a church-wide group.
+insert into public.panel_groups (id, org_id, campus_id, name)
+values ('a5000000-0000-0000-0000-000000000001', 'a0000000-0000-0000-0000-000000000000', 'ac000000-0000-0000-0000-000000000001', 'North wall');
+insert into public.panel_group_members (group_id, org_id, panel_id, position)
+values ('a5000000-0000-0000-0000-000000000001', 'a0000000-0000-0000-0000-000000000000', 'a1000000-0000-0000-0000-000000000001', 0);
+select _t.expect_error($q$
+  insert into public.panel_group_members (group_id, org_id, panel_id, position)
+  values ('a5000000-0000-0000-0000-000000000001', 'a0000000-0000-0000-0000-000000000000', 'a1000000-0000-0000-0000-000000000002', 1)$q$, '42501');
+select _t.expect_error($q$
+  insert into public.panel_groups (org_id, name) values ('a0000000-0000-0000-0000-000000000000', 'Whole church')$q$, '42501');
+-- People: North editors and contributors only.
+insert into public.invitations (org_id, email, role, campus_id)
+values ('a0000000-0000-0000-0000-000000000000', 'north-ed@new.test', 'editor', 'ac000000-0000-0000-0000-000000000001');
+select _t.expect_error($q$
+  insert into public.invitations (org_id, email, role)
+  values ('a0000000-0000-0000-0000-000000000000', 'everywhere@new.test', 'editor')$q$, '42501');
+select _t.expect_error($q$
+  insert into public.invitations (org_id, email, role, campus_id)
+  values ('a0000000-0000-0000-0000-000000000000', 'boss@new.test', 'admin', 'ac000000-0000-0000-0000-000000000001')$q$, '42501');
+select _t.expect_count('select 1 from public.invitations', 1); -- not South's or church-wide invitations
+update public.memberships set role = 'editor' where user_id = '00000000-0000-0000-0000-00000000000c';
+select _t.expect_count($q$select 1 from public.memberships where user_id = '00000000-0000-0000-0000-00000000000c' and role = 'contributor'$q$, 1);
+update public.memberships set role = 'contributor' where user_id = '00000000-0000-0000-0000-000000000013';
+select _t.expect_count($q$select 1 from public.memberships where user_id = '00000000-0000-0000-0000-000000000013' and role = 'contributor'$q$, 1);
+update public.memberships set role = 'editor' where user_id = '00000000-0000-0000-0000-000000000013';
+
+-- North editor: emergencies on North's screens only.
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000013', true);
+select public.start_emergency('a0000000-0000-0000-0000-000000000000', 'weather', 'SEVERE WEATHER', '', false,
+  array['a1000000-0000-0000-0000-000000000001']::uuid[], array['a1000000-0000-0000-0000-000000000001']::uuid[],
+  '{"640x1920": {"path": "a0000000-0000-0000-0000-000000000000/emergency/n/640x1920.jpg"}}', null);
+select _t.expect_error($q$
+  select public.start_emergency('a0000000-0000-0000-0000-000000000000', 'lockdown', 'X', '', false,
+    array['a1000000-0000-0000-0000-000000000002']::uuid[], array['a1000000-0000-0000-0000-000000000002']::uuid[],
+    '{"640x1920": {"path": "a0000000-0000-0000-0000-000000000000/emergency/s.jpg"}}', 5)$q$, '42501');
+select _t.expect_error($q$
+  select public.start_emergency('a0000000-0000-0000-0000-000000000000', 'lockdown', 'X', '', true,
+    array['a1000000-0000-0000-0000-000000000000', 'a1000000-0000-0000-0000-000000000001']::uuid[],
+    array['a1000000-0000-0000-0000-000000000000', 'a1000000-0000-0000-0000-000000000001']::uuid[],
+    '{"640x1920": {"path": "a0000000-0000-0000-0000-000000000000/emergency/s.jpg"}}', 5)$q$, '42501');
+-- Alice (owner) replaces it with a church-wide alert; North's editor can't end or replace that one.
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000a', true);
+select public.start_emergency('a0000000-0000-0000-0000-000000000000', 'lockdown', 'LOCKDOWN', '', true,
+  array['a1000000-0000-0000-0000-000000000000', 'a1000000-0000-0000-0000-000000000002']::uuid[],
+  array['a1000000-0000-0000-0000-000000000000', 'a1000000-0000-0000-0000-000000000002']::uuid[],
+  '{"640x1920": {"path": "a0000000-0000-0000-0000-000000000000/emergency/c/640x1920.jpg"}}', null);
+select _t.expect_count($q$select 1 from public.emergency_alerts where ended_at is null and headline = 'LOCKDOWN'$q$, 1);
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000013', true);
+select _t.expect_error($q$
+  select public.start_emergency('a0000000-0000-0000-0000-000000000000', 'weather', 'X', '', false,
+    array['a1000000-0000-0000-0000-000000000001']::uuid[], array['a1000000-0000-0000-0000-000000000001']::uuid[],
+    '{"640x1920": {"path": "a0000000-0000-0000-0000-000000000000/emergency/n2.jpg"}}', null)$q$, '55006');
+select _t.expect_error($q$
+  select public.end_emergency(id) from public.emergency_alerts where ended_at is null$q$, '42501');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000a', true);
+select _t.expect_count($q$select 1 from public.emergency_alerts where ended_at is null and public.end_emergency(id)$q$, 1);
+reset role;
+
+-- Clean up.
+select set_config('request.jwt.claim.sub', '', true);
+delete from public.emergency_alerts where org_id = 'a0000000-0000-0000-0000-000000000000';
+delete from public.panel_groups where id = 'a5000000-0000-0000-0000-000000000001';
+delete from public.panel_power_rules;
+delete from public.invitations where campus_id is not null;
+delete from public.panels where id in ('a1000000-0000-0000-0000-000000000001', 'a1000000-0000-0000-0000-000000000002');
+delete from public.memberships where campus_id is not null;
+delete from public.campuses where id in ('ac000000-0000-0000-0000-000000000001', 'ac000000-0000-0000-0000-000000000002');
+delete from public.audit_log where org_id = 'a0000000-0000-0000-0000-000000000000';
+
+-- ---------------------------------------------------------------------------
 -- Staff
 -- ---------------------------------------------------------------------------
 set local role authenticated;

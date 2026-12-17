@@ -15,7 +15,7 @@ const roleHelp: Record<string, string> = {
 export default async function SettingsPage(props: PageProps<"/o/[slug]/settings">) {
   const { slug } = await props.params;
   const { error, notice } = await props.searchParams;
-  const { supabase, org, role, words, canManage, supportMode, userId, campuses } = await loadOrg(slug);
+  const { supabase, org, role, words, canManage, userId, campuses, assignable: assignableAt, managePlaces } = await loadOrg(slug);
   const campusLabel = (id: string | null) => (id ? (campuses.find((c) => c.id === id)?.name ?? "A campus") : `Every ${words.site}`);
 
   const [{ data: members }, { data: invites }, prefsRes] = await Promise.all([
@@ -36,9 +36,10 @@ export default async function SettingsPage(props: PageProps<"/o/[slug]/settings"
       const p = m.profiles as unknown as { email: string; full_name: string | null } | null;
       return p?.full_name ?? p?.email ?? "Someone";
     });
-  // Owners (and staff helping) manage everyone; admins manage editors and contributors.
-  const fullControl = role === "owner" || supportMode === "assist";
-  const assignable = fullControl ? ["owner", "admin", "editor", "contributor"] : ["editor", "contributor"];
+  // Owners (and staff helping) manage everyone; admins manage editors and contributors,
+  // and a campus admin only the people at their campus.
+  const assignable = [...new Set(managePlaces.flatMap((c) => assignableAt(c) as string[]))];
+  const canChange = (campusId: string | null, r: string) => (assignableAt(campusId) as string[]).includes(r);
 
   return (
     <>
@@ -61,7 +62,7 @@ export default async function SettingsPage(props: PageProps<"/o/[slug]/settings"
           <ul className="divide-y divide-line text-sm">
             {(members ?? []).map((m) => {
               const p = m.profiles as unknown as { email: string; full_name: string | null } | null;
-              const editable = canManage && assignable.includes(m.role);
+              const editable = canManage && canChange((m.campus_id as string | null) ?? null, m.role);
               return (
                 <li key={m.id} className="space-y-2 py-3">
                   <div className="flex items-center justify-between gap-2">
@@ -82,17 +83,16 @@ export default async function SettingsPage(props: PageProps<"/o/[slug]/settings"
                         <input type="hidden" name="slug" value={slug} />
                         <input type="hidden" name="id" value={m.id} />
                         <select name="role" defaultValue={m.role} className="min-h-9 rounded-lg border border-line bg-midnight px-2 text-sm capitalize">
-                          {assignable.map((r) => <option key={r} value={r}>{r}</option>)}
+                          {(assignableAt((m.campus_id as string | null) ?? null) as string[]).map((r) => <option key={r} value={r}>{r}</option>)}
                         </select>
-                        {campuses.length > 0 && (
+                        {campuses.length > 0 && managePlaces.length > 1 && (
                           <select
                             name="campus_id"
                             defaultValue={(m.campus_id as string | null) ?? ""}
                             aria-label={words.Site}
                             className="min-h-9 rounded-lg border border-line bg-midnight px-2 text-sm"
                           >
-                            <option value="">{campusLabel(null)}</option>
-                            {campuses.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                            {managePlaces.map((c) => <option key={c ?? "all"} value={c ?? ""}>{campusLabel(c)}</option>)}
                           </select>
                         )}
                         <Button variant="secondary" className="min-h-9">Save</Button>
@@ -110,7 +110,7 @@ export default async function SettingsPage(props: PageProps<"/o/[slug]/settings"
             {(invites ?? []).map((i) => (
               <li key={i.id} className="flex items-center justify-between gap-2 py-3 text-muted">
                 <span>{i.email} <span className="text-xs">(invited, {i.role}{campuses.length > 0 ? `, ${campusLabel(i.campus_id ?? null)}` : ""})</span></span>
-                {assignable.includes(i.role) && (
+                {canChange(i.campus_id ?? null, i.role) && (
                   <form action={cancelInvitation}>
                     <input type="hidden" name="slug" value={slug} />
                     <input type="hidden" name="id" value={i.id} />
@@ -127,12 +127,14 @@ export default async function SettingsPage(props: PageProps<"/o/[slug]/settings"
               <Select label="Role" name="role" defaultValue="editor">
                 {assignable.map((r) => <option key={r} value={r}>{roleHelp[r]}</option>)}
               </Select>
-              {campuses.length > 0 && (
-                <Select label={words.Site} name="campus_id" defaultValue="">
-                  <option value="">{campusLabel(null)} (works everywhere)</option>
-                  {campuses.map((c) => <option key={c.id} value={c.id}>{c.name} only</option>)}
+              {campuses.length > 0 && managePlaces.length > 1 && (
+                <Select label={words.Site} name="campus_id" defaultValue={managePlaces[0] ?? ""}>
+                  {managePlaces.map((c) => (
+                    <option key={c ?? "all"} value={c ?? ""}>{c ? `${campusLabel(c)} only` : `${campusLabel(null)} (works everywhere)`}</option>
+                  ))}
                 </Select>
               )}
+              {campuses.length > 0 && managePlaces.length === 1 && <input type="hidden" name="campus_id" value={managePlaces[0] ?? ""} />}
               <Button className="w-full">Send invitation</Button>
             </form>
           )}

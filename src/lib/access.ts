@@ -37,6 +37,19 @@ export function canPublishAt(access: Access[], campusId: string | null, assist =
   return r !== null && PUBLISHERS.includes(r);
 }
 
+/** Owners and admins manage screens, groups, screen times and people there. */
+export function canManageAt(access: Access[], campusId: string | null, assist = false): boolean {
+  if (assist) return true;
+  const r = roleAt(access, campusId);
+  return r === "owner" || r === "admin";
+}
+
+/** Roles this person may give at a campus (owners: all; admins: editor and contributor). */
+export function assignableAt(access: Access[], campusId: string | null, assist = false): OrgRole[] {
+  if (assist || roleAt(access, campusId) === "owner") return [...ROLE_RANK];
+  return roleAt(access, campusId) === "admin" ? ["editor", "contributor"] : [];
+}
+
 /** Can an item owned by itemCampus be used from targetCampus? */
 export function usableAt(itemCampus: string | null, shared: boolean, targetCampus: string | null): boolean {
   return itemCampus === null || shared || itemCampus === targetCampus;
