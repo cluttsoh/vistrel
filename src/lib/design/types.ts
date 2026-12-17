@@ -46,6 +46,8 @@ interface LayerBase {
   opacity?: number;
   hidden?: boolean;
   locked?: boolean;
+  /** shared by this layer's copies in the other sizes of a set (see resize.ts) */
+  link?: string;
 }
 
 export interface TextLayer extends LayerBase {
@@ -187,6 +189,8 @@ export interface DesignDoc {
   /** Fine film grain: keeps big gradients from banding on LED panels. */
   grain?: number;
   layers: Layer[];
+  /** One size of a linked set (series kit): the same design at other sizes. */
+  series?: { id: string; label: string; social?: boolean };
   /** Screens side by side, left to right: each saves as its own image. */
   screens?: { width: number; label: string }[];
 }

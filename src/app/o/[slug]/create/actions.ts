@@ -105,7 +105,8 @@ export async function saveDesign(input: SaveDesignInput): Promise<{ id?: string;
   };
 
   if (!canUpload) return fail("You don't have permission to make graphics.");
-  if (input.parts.length < 1 || input.parts.length > 12) return fail("Nothing to save.");
+  const social = !!(input.doc && typeof input.doc === "object" && (input.doc as DesignDoc).series?.social);
+  if (social ? input.parts.length !== 0 : input.parts.length < 1 || input.parts.length > 12) return fail("Nothing to save.");
   if (uploaded.length !== input.parts.length) return fail("An image isn't in your library folder.");
   const checked = checkDoc(input.doc, org.id, input.width, input.height);
   if (!checked.doc) return fail(checked.error ?? "The design couldn't be read.");
@@ -128,7 +129,7 @@ export async function saveDesign(input: SaveDesignInput): Promise<{ id?: string;
       .select("id, parts, width_px, height_px")
       .maybeSingle();
     if (error || !data) return fail("You can't change this design. Ask an editor, or save a copy.");
-    if (data.parts !== input.parts.length || data.width_px !== input.width || data.height_px !== input.height) {
+    if ((!social && data.parts !== input.parts.length) || data.width_px !== input.width || data.height_px !== input.height) {
       return fail("The design size doesn't match.");
     }
   } else {
@@ -140,7 +141,7 @@ export async function saveDesign(input: SaveDesignInput): Promise<{ id?: string;
         template_id: input.templateId?.slice(0, 60) ?? null,
         width_px: input.width,
         height_px: input.height,
-        parts: input.parts.length,
+        parts: Math.max(1, input.parts.length),
         doc: checked.doc,
         created_by: userId,
       })
@@ -148,6 +149,12 @@ export async function saveDesign(input: SaveDesignInput): Promise<{ id?: string;
       .single();
     if (error || !data) return fail("The design couldn't be saved. Please try again.");
     designId = data.id as string;
+  }
+
+  // Sizes for sharing online keep only the design; they're downloaded, not sent to screens.
+  if (social) {
+    revalidatePath(`/o/${input.slug}/create`);
+    return { id: designId };
   }
 
   // 2. One library image per screen, replaced in place on later saves.
@@ -241,7 +248,8 @@ export async function duplicateDesign(formData: FormData) {
   if (!src) throw new Error("That design is gone.");
   const { data, error } = await supabase
     .from("designs")
-    .insert({ ...src, name: `Copy of ${src.name}`.slice(0, 120), org_id: org.id, created_by: userId })
+    // A copy starts its own life: it leaves the original's set.
+    .insert({ ...src, doc: { ...(src.doc as DesignDoc), series: undefined }, name: `Copy of ${src.name}`.slice(0, 120), org_id: org.id, created_by: userId })
     .select("id")
     .single();
   if (error || !data) throw new Error("The copy couldn't be made.");

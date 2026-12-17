@@ -76,9 +76,15 @@ export function Gallery({ slug, brand, sizes, designs, urls, shelf, canCreate, t
                     <p className="truncate text-sm font-semibold">{d.name}</p>
                     <p className="text-xs text-muted">
                       {d.doc.width}×{d.doc.height}
-                      {d.parts > 1 ? ` · ${d.parts} screens` : ""}
+                      {d.parts > 1 && !d.doc.series?.social ? ` · ${d.parts} screens` : ""}
+                      {d.doc.motion ? " · moving" : ""}
                     </p>
-                    {!d.inLibrary && <p className="text-xs font-medium text-amber-300">Not in library yet: open and save</p>}
+                    {d.doc.series && (
+                      <p className="truncate text-xs font-medium text-violet-ink" title="One design in several sizes, kept in step">
+                        {d.doc.series.social ? "For sharing online" : "Set"}: {d.doc.series.label}
+                      </p>
+                    )}
+                    {!d.inLibrary && !d.doc.series?.social && <p className="text-xs font-medium text-amber-300">Not in library yet: open and save</p>}
                     <div className="flex flex-wrap gap-3 pt-1">
                       <Link href={`/o/${slug}/create/${d.id}`} className="min-h-9 text-xs font-medium text-cloud hover:underline">Edit</Link>
                       {canCreate && (

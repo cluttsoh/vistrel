@@ -3,16 +3,14 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type PointerEvent as RPointerEvent, type ReactNode } from "react";
-import { grainTile, loadDesignFonts, loadPictures, useFontsReady, usePictures } from "@/components/design/assets";
+import { grainTile, useFontsReady, usePictures } from "@/components/design/assets";
 import { Button, Notice } from "@/components/ui";
-import { md5Of } from "@/lib/content/md5";
 import { darken, lighten, mix } from "@/lib/design/color";
 import { layerBox, renderDoc, type Box } from "@/lib/design/render";
 import { placeBox, SCENERY, SCENERY_GROUPS, sceneryItem, type SceneryGroup } from "@/lib/design/scenery";
 import { makeWidget, platePresets } from "@/lib/design/widget-presets";
 import { weatherKey, wallToInstant, type WeatherNow } from "@/lib/design/widgets";
 import {
-  docPaths,
   FONT_KEYS,
   FONTS,
   newId,
@@ -25,12 +23,12 @@ import {
   type WidgetKind,
   type WidgetLayer,
 } from "@/lib/design/types";
-import { createClient } from "@/lib/supabase/client";
-import { saveDesign, type RenderedPart } from "../actions";
 import type { EditorPhoto } from "../photo-actions";
 import { MotionControls } from "./motion-controls";
 import { PhotoPicker, type PhotoTools, type PickedPicture } from "./photo-picker";
-import { canMakeVideo, makeVideos } from "@/lib/design/video";
+import { downloadDesign, publishDesign } from "./publish-design";
+import { SetDialog, type SetSibling } from "./set-dialog";
+import type { SetTarget } from "@/lib/design/resize";
 
 export interface LibraryPicture {
   path: string;
@@ -55,6 +53,10 @@ interface Props {
   /** free photos and AI backgrounds brought in before */
   photos: EditorPhoto[];
   photoTools: PhotoTools;
+  /** the church's screen sizes, for making a set */
+  sizes: SetTarget[];
+  /** the other sizes of this design's set */
+  siblings: SetSibling[];
 }
 
 type Handle = "se" | "e" | "s";
@@ -262,7 +264,7 @@ function arrowLabel(d: number) {
 
 const ARROW_GLYPH: Record<number, string> = { 315: "↖", 0: "↑", 45: "↗", 270: "←", 90: "→", 225: "↙", 180: "↓", 135: "↘" };
 
-export function Editor({ slug, orgId, timeZone, brand, initialDoc, initialName, designId: initialId, templateId, canSave, canOverwrite, pictures, urls: pageUrls, photos, photoTools }: Props) {
+export function Editor({ slug, orgId, timeZone, brand, initialDoc, initialName, designId: initialId, templateId, canSave, canOverwrite, pictures, urls: pageUrls, photos, photoTools, sizes, siblings }: Props) {
   const router = useRouter();
   const fontsReady = useFontsReady();
   // Pictures brought in while editing (free photos, AI) join the page's signed URLs.
@@ -607,93 +609,46 @@ export function Editor({ slug, orgId, timeZone, brand, initialDoc, initialName, 
   }, [dirty]);
 
   // ---- saving ------------------------------------------------------------
+  const publishCtx = { slug, orgId, brand, timeZone, urls, weather };
+
   async function save(asCopy: boolean) {
     setSaving(true);
-    setStatus({ tone: "info", text: "Drawing at full size…" });
-    const uploaded: string[] = [];
+    const newName = asCopy && designId ? `Copy of ${name}` : name;
     try {
-      await loadDesignFonts();
-      const needed: Record<string, string> = {};
-      for (const p of [...docPaths(doc), ...(brand.logoPath ? [brand.logoPath] : [])]) if (urls[p]) needed[p] = urls[p];
-      const pics = await loadPictures(needed);
-      const assets = { images: pics, brand, noise: grainTile(), live: { now: new Date(), timeZone, weather, forPanel: true } };
-      const screens = doc.screens && doc.screens.length > 1 ? doc.screens : [{ width: W, label: "Screen" }];
-      const supabase = createClient();
-      const parts: RenderedPart[] = [];
-      let stillNote: string | null = null;
-
-      const upload = async (blob: Blob, ext: "jpg" | "mp4") => {
-        const path = `${orgId}/${crypto.randomUUID()}.${ext}`;
-        const { error } = await supabase.storage
-          .from("media")
-          .upload(path, blob, { contentType: ext === "mp4" ? "video/mp4" : "image/jpeg", upsert: false, cacheControl: "31536000" });
-        if (error) throw new Error(error.message);
-        uploaded.push(path);
-        return { path, md5: await md5Of(blob) };
-      };
-
-      const video = doc.motion ? await canMakeVideo(screens.map((s) => s.width), H) : false;
-      if (doc.motion && !video) {
-        stillNote = "This browser can't make video, so it saved as a still picture. Open the design in Chrome, Edge or Safari and save again to keep the movement.";
-      }
-      if (doc.motion && video) {
-        const clips = await makeVideos(doc, assets, screens, (p) => setStatus({ tone: "info", text: `Making the moving version… ${Math.round(p * 100)}%` }));
-        for (const [i, clip] of clips.entries()) {
-          setStatus({ tone: "info", text: screens.length > 1 ? `Saving screen ${i + 1} of ${screens.length}…` : "Saving to your library…" });
-          const { path, md5 } = await upload(clip.blob, "mp4");
-          parts.push({ part: i, label: screens[i].label, storagePath: path, md5, bytes: clip.blob.size, widthPx: clip.width, heightPx: H, kind: "video", durationMs: clip.durationMs });
-        }
-      } else {
-        const full = document.createElement("canvas");
-        full.width = W;
-        full.height = H;
-        const ctx = full.getContext("2d");
-        if (!ctx) throw new Error("This browser can't draw the design.");
-        renderDoc(ctx, doc, assets, { scale: 1 });
-        let x = 0;
-        for (const [i, s] of screens.entries()) {
-          setStatus({ tone: "info", text: screens.length > 1 ? `Saving screen ${i + 1} of ${screens.length}…` : "Saving to your library…" });
-          const part = document.createElement("canvas");
-          part.width = s.width;
-          part.height = H;
-          part.getContext("2d")!.drawImage(full, x, 0, s.width, H, 0, 0, s.width, H);
-          x += s.width;
-          const blob = await new Promise<Blob>((resolve, reject) =>
-            part.toBlob((b) => (b ? resolve(b) : reject(new Error("The picture couldn't be made."))), "image/jpeg", 0.93),
-          );
-          const { path, md5 } = await upload(blob, "jpg");
-          parts.push({ part: i, label: s.label, storagePath: path, md5, bytes: blob.size, widthPx: s.width, heightPx: H });
-        }
-      }
-      const res = await saveDesign({
-        slug,
-        designId: asCopy ? null : designId,
-        name: asCopy && designId ? `Copy of ${name}` : name,
-        templateId,
-        width: W,
-        height: H,
-        doc,
-        parts,
-      });
-      uploaded.length = 0; // the server cleans up on failure
-      if (res.error || !res.id) throw new Error(res.error ?? "The design couldn't be saved.");
+      // A copy of one size of a set starts its own life outside the set.
+      const toSave = asCopy && doc.series ? { ...doc, series: undefined } : doc;
+      const res = await publishDesign(toSave, { designId: asCopy ? null : designId, name: newName, templateId }, publishCtx, (text) => setStatus({ tone: "info", text }));
       setSavedDoc(doc);
-      setSavedName(asCopy && designId ? `Copy of ${name}` : name);
-      if (asCopy && designId) setName(`Copy of ${name}`);
-      const what = video ? (screens.length > 1 ? `${screens.length} looping videos` : "a looping video") : screens.length > 1 ? `${screens.length} images` : "";
+      setSavedName(newName);
+      if (asCopy && designId) setName(newName);
+      const what = res.screens === 0 ? "" : res.video ? (res.screens > 1 ? `${res.screens} looping videos` : "a looping video") : res.screens > 1 ? `${res.screens} images` : "";
       setStatus(
-        res.warning || stillNote
-          ? { tone: "warn", text: [stillNote, res.warning].filter(Boolean).join(" "), link: true }
-          : { tone: "info", text: what ? `Saved ${what} to your library.` : "Saved to your library.", link: true },
+        res.screens === 0
+          ? { tone: "info", text: "Saved. This size is for sharing online: use Download to get the file." }
+          : res.warning || res.stillNote
+            ? { tone: "warn", text: [res.stillNote, res.warning].filter(Boolean).join(" "), link: true }
+            : { tone: "info", text: what ? `Saved ${what} to your library.` : "Saved to your library.", link: true },
       );
       if (res.id !== designId) {
         setDesignId(res.id);
         router.replace(`/o/${slug}/create/${res.id}`, { scroll: false });
       }
     } catch (err) {
-      if (uploaded.length) await createClient().storage.from("media").remove(uploaded);
-      const msg = (err as Error).message || "Something went wrong.";
-      setStatus({ tone: "error", text: /tainted|insecure|security/i.test(msg) ? "A picture couldn't be read. Reload the page and try again." : msg });
+      setStatus({ tone: "error", text: (err as Error).message });
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const [setOpen, setSetOpen] = useState(false);
+
+  async function download() {
+    setSaving(true);
+    try {
+      await downloadDesign(doc, name, publishCtx, (text) => setStatus({ tone: "info", text }));
+      setStatus(null);
+    } catch (err) {
+      setStatus({ tone: "error", text: (err as Error).message || "The download couldn't be made." });
     } finally {
       setSaving(false);
     }
@@ -729,6 +684,10 @@ export function Editor({ slug, orgId, timeZone, brand, initialDoc, initialName, 
         <div className="ml-auto flex items-center gap-2">
           <Button variant="ghost" onClick={undo} disabled={!past.length} aria-label="Undo" title="Undo (Ctrl+Z)">Undo</Button>
           <Button variant="ghost" onClick={redo} disabled={!future.length} aria-label="Redo" title="Redo (Ctrl+Shift+Z)">Redo</Button>
+          <Button variant="ghost" onClick={download} disabled={saving} title={doc.motion ? "Download as an MP4 video" : "Download as a JPEG picture"}>Download</Button>
+          <Button variant="secondary" onClick={() => setSetOpen(true)} disabled={saving} title="Make this design for your other screens and for social media">
+            {siblings.length ? `Set of ${siblings.length + 1}` : "Other sizes"}
+          </Button>
           {canSave && designId && (
             <Button variant="secondary" onClick={() => save(true)} disabled={saving}>Save a copy</Button>
           )}
@@ -921,6 +880,32 @@ export function Editor({ slug, orgId, timeZone, brand, initialDoc, initialName, 
         </aside>
       </div>
 
+      {setOpen && (
+        <SetDialog
+          doc={doc}
+          name={name}
+          designId={designId}
+          templateId={templateId}
+          sizes={sizes}
+          siblings={siblings}
+          ctx={publishCtx}
+          brand={brand}
+          images={images}
+          ready={fontsReady}
+          measure={boxOf}
+          canSave={canSave && (canOverwrite || !designId)}
+          onSourceSaved={(saved, id) => {
+            dispatch({ type: "commit", next: saved, now: Date.now() });
+            setSavedDoc(saved);
+            setSavedName(name);
+            if (id !== designId) {
+              setDesignId(id);
+              router.replace(`/o/${slug}/create/${id}`, { scroll: false });
+            }
+          }}
+          onClose={() => setSetOpen(false)}
+        />
+      )}
       {sceneryOpen && (
         <SceneryPicker
           brand={brand}

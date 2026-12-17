@@ -23,6 +23,12 @@ export function checkDoc(input: unknown, orgId: string, width: number, height: n
   }
   if (doc.photo && !ownPath(doc.photo.path, orgId)) return { error: "The background picture isn't from your library." };
   if (doc.photo?.credit !== undefined) doc.photo.credit = String(doc.photo.credit).slice(0, 160);
+  if (doc.series !== undefined) {
+    const sr = doc.series as { id?: unknown; label?: unknown; social?: unknown } | null;
+    if (!sr || typeof sr.id !== "string" || !/^[0-9a-f-]{36}$/i.test(sr.id)) delete doc.series;
+    else doc.series = { id: sr.id, label: String(sr.label ?? "").slice(0, 60), ...(sr.social === true ? { social: true } : {}) };
+  }
+  for (const l of doc.layers) if (l.link !== undefined && (typeof l.link !== "string" || l.link.length > 60)) delete l.link;
   const motion = cleanMotion(doc.motion);
   if (motion) doc.motion = motion;
   else delete doc.motion;

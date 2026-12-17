@@ -12,6 +12,7 @@ import { aiImagesLeft } from "@/lib/ai/usage";
 import { SOURCE_INFO, stockSource } from "@/lib/design/stock";
 import type { EditorPhoto } from "../photo-actions";
 import { Editor, type LibraryPicture } from "./editor";
+import type { SetSibling } from "./set-dialog";
 
 export const metadata = { title: "Design" };
 
@@ -91,8 +92,21 @@ export default async function DesignPage(props: PageProps<"/o/[slug]/create/[id]
     width: m.width_px,
     height: m.height_px,
   }));
+  // The other sizes of this design's set, to keep them in step.
+  let siblings: SetSibling[] = [];
+  if (doc.series?.id && designId) {
+    const { data: sib } = await supabase
+      .from("designs")
+      .select("id, name, doc, created_by")
+      .eq("org_id", org.id)
+      .filter("doc->series->>id", "eq", doc.series.id)
+      .neq("id", designId)
+      .limit(20);
+    siblings = (sib ?? []).map((d) => ({ id: d.id as string, name: d.name as string, doc: d.doc as DesignDoc, canChange: canEdit || d.created_by === userId }));
+  }
+
   const assetPaths = (assetRows ?? []).map((a) => a.storage_path as string);
-  const paths = [...docPaths(doc), ...pictures.map((p) => p.path), ...assetPaths];
+  const paths = [...docPaths(doc), ...pictures.map((p) => p.path), ...assetPaths, ...siblings.flatMap((s) => docPaths(s.doc))];
   if (brand.logoPath) paths.push(brand.logoPath);
   const urls = Object.fromEntries(await signPaths(supabase, paths));
   const photos: EditorPhoto[] = (assetRows ?? [])
@@ -138,6 +152,8 @@ export default async function DesignPage(props: PageProps<"/o/[slug]/create/[id]
       pictures={pictures}
       urls={urls}
       photos={photos}
+      sizes={sizes}
+      siblings={siblings}
       photoTools={{ stock: !!stockSource(), stockSource: stockSource() ? SOURCE_INFO[stockSource()!] : null, ai: aiOn, aiLeft }}
     />
   );
