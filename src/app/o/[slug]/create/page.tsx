@@ -7,6 +7,10 @@ import { docPaths, type DesignDoc } from "@/lib/design/types";
 import { aiConfigured, monthlyLimit } from "@/lib/ai/run";
 import { aiUsedThisMonth } from "@/lib/ai/usage";
 import { loadOrg } from "@/lib/tenant";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { churchLibrary, signLibraryPaths } from "@/lib/design/library-load";
+import { libraryPaths } from "@/lib/design/library";
+import { today as todayIn } from "@/lib/design/seasons";
 import { AiBox } from "./ai-box";
 import { Gallery, type SavedDesign } from "./gallery";
 
@@ -19,7 +23,9 @@ export default async function CreatePage(props: PageProps<"/o/[slug]/create">) {
 
   const added = typeof search.added === "string" ? search.added : null;
   const aiOn = aiConfigured();
-  const [{ brand, saved }, sizes, { data: rows }, aiUsed] = await Promise.all([
+  const shelf = shelfFor(org.kind);
+  const admin = createAdminClient();
+  const [{ brand, saved }, sizes, { data: rows }, aiUsed, library] = await Promise.all([
     loadBrand(supabase, org),
     loadCanvasSizes(supabase, org.id),
     supabase
@@ -29,6 +35,7 @@ export default async function CreatePage(props: PageProps<"/o/[slug]/create">) {
       .order("updated_at", { ascending: false })
       .limit(60),
     aiOn && canUpload ? aiUsedThisMonth(org.id).catch(() => 0) : Promise.resolve(0),
+    churchLibrary(admin, shelf),
   ]);
 
   // Designs with no picture in the library yet (e.g. just added from a pack).
@@ -48,7 +55,11 @@ export default async function CreatePage(props: PageProps<"/o/[slug]/create">) {
   }));
   const paths = designs.flatMap((d) => docPaths(d.doc));
   if (brand.logoPath) paths.push(brand.logoPath);
-  const [urls, fonts] = await Promise.all([signPaths(supabase, paths).then((m) => Object.fromEntries(m)), loadCustomFonts(supabase, org.id)]);
+  const libPaths = library.items.flatMap((i) => libraryPaths(i.doc));
+  const [own, lib, fonts] = await Promise.all([signPaths(supabase, paths), signLibraryPaths(admin, libPaths).catch(() => []), loadCustomFonts(supabase, org.id)]);
+  const urls = Object.fromEntries([...own, ...lib]);
+  const timeZone = org.time_zone || "America/New_York";
+  const addedPack = added ? library.packs.find((p) => p.id === added) : undefined;
 
   return (
     <>
@@ -68,7 +79,7 @@ export default async function CreatePage(props: PageProps<"/o/[slug]/create">) {
       )}
       {added && (
         <div className="mb-6">
-          <Notice>The {added === "easter" ? "Easter" : "Christmas"} pack is in Your designs below. Open each one, put in your own times, and save it to send it to the library.</Notice>
+          <Notice>The {addedPack?.name ?? "pack"} is in Your designs below. Open each one, put in your own times, and save it to send it to the library.</Notice>
         </div>
       )}
       {!canUpload && <div className="mb-6"><Notice>You can look around, but making graphics needs a contributor role or higher.</Notice></div>}
@@ -81,10 +92,12 @@ export default async function CreatePage(props: PageProps<"/o/[slug]/create">) {
         sizes={sizes}
         designs={designs}
         urls={urls}
-        shelf={shelfFor(org.kind)}
+        shelf={shelf}
         canCreate={canUpload}
-        timeZone={org.time_zone || "America/New_York"}
+        timeZone={timeZone}
         fonts={fonts}
+        library={{ items: library.items, packs: library.libraryPacks, settings: library.settings }}
+        today={todayIn(new Date(), timeZone)}
       />
     </>
   );

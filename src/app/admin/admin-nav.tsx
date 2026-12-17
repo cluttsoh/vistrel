@@ -19,6 +19,7 @@ function adminGroups(isOwner: boolean, openAlerts: number): NavGroup[] {
         { href: "/admin/organizations", label: "Customers", icon: "customers" },
         { href: "/admin/panels", label: "Panel registry", icon: "registry" },
         { href: "/admin/catalog", label: "Panel catalog", icon: "catalog" },
+        { href: "/admin/library", label: "Template library", icon: "create" },
       ],
     },
     {

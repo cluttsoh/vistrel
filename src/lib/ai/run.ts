@@ -8,7 +8,9 @@
  */
 import Anthropic from "@anthropic-ai/sdk";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { ANSWER_SCHEMA, applyAnswer, describeTemplate, readAnswer, systemPrompt, templatesFor } from "../design/ai-fill";
+import { ANSWER_SCHEMA, applyAnswer, describeTemplate, readAnswer, systemPrompt } from "../design/ai-fill";
+import { isLibraryTemplateId } from "../design/library";
+import { churchLibrary, copyLibraryPictures } from "../design/library-load";
 import type { Shelf } from "../design/templates";
 import type { Brand } from "../design/types";
 
@@ -61,10 +63,12 @@ export async function runAiJob(db: SupabaseClient, jobId: string, env: Record<st
 
   if (!env.ANTHROPIC_API_KEY) return fail("AI graphics aren't switched on yet.");
   const input = job.input as AiJobInput;
-  const templates = templatesFor(input.shelf);
-  const opts = { timeZone: input.timeZone };
+  // Built-in templates plus every pack Vistrel has published for this kind of organization.
+  const { templates, packs } = await churchLibrary(db, input.shelf);
+  const packNames = new Map(packs.map((p) => [p.id, p.name]));
+  const opts = { timeZone: input.timeZone, partWidths: input.partWidths };
   const built = new Map(templates.map((t) => [t.id, t.build(input.width, input.height, input.brand, opts)]));
-  const catalog = templates.map((t) => describeTemplate(t, built.get(t.id)!)).join("\n\n");
+  const catalog = templates.map((t) => describeTemplate(t, built.get(t.id)!, t.pack ? packNames.get(t.pack) : undefined)).join("\n\n");
   const wide = input.width / input.height > 1.15;
 
   const client = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY, maxRetries: 2, timeout: 120_000 });
@@ -113,7 +117,8 @@ export async function runAiJob(db: SupabaseClient, jobId: string, env: Record<st
   }
 
   const template = templates.find((t) => t.id === answer.templateId)!;
-  const doc = applyAnswer(built.get(template.id)!, answer);
+  let doc = applyAnswer(built.get(template.id)!, answer);
+  if (isLibraryTemplateId(template.id)) doc = await copyLibraryPictures(db, job.org_id, doc);
   if (input.partWidths.length > 1) doc.screens = input.partWidths.map((w, i) => ({ width: w, label: input.partLabels[i] ?? `Screen ${i + 1}` }));
   const name = (answer.title || template.name).slice(0, 120);
 

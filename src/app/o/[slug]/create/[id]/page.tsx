@@ -3,7 +3,8 @@ import { Notice } from "@/components/ui";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { signPaths } from "@/lib/content/data";
 import { loadBrand, loadCanvasSizes } from "@/lib/design/data";
-import { blankDoc, findTemplate } from "@/lib/design/templates";
+import { blankDoc, shelfFor } from "@/lib/design/templates";
+import { buildForChurch, resolveTemplate } from "@/lib/design/library-server";
 import { docPaths, type DesignDoc } from "@/lib/design/types";
 import { ownPath } from "@/lib/design/validate";
 import { loadOrg } from "@/lib/tenant";
@@ -53,8 +54,8 @@ export default async function DesignPage(props: PageProps<"/o/[slug]/create/[id]
   if (id === "new") {
     const sizeKey = typeof search.size === "string" ? search.size : sizes[0].key;
     const size = sizes.find((s) => s.key === sizeKey) ?? sizes[0];
-    const template = findTemplate(typeof search.template === "string" ? search.template : null);
-    doc = template ? template.build(size.width, size.height, brand, { timeZone: org.time_zone || undefined }) : blankDoc(size.width, size.height, brand);
+    const template = await resolveTemplate(typeof search.template === "string" ? search.template : null, shelfFor(org.kind));
+    doc = template ? await buildForChurch(template, size, brand, org) : blankDoc(size.width, size.height, brand);
     // A wide picture just uploaded for screens side by side: it fills the
     // canvas, ready to save as one graphic per screen.
     const picture = typeof search.picture === "string" && ownPath(search.picture, org.id) ? search.picture : null;
