@@ -202,6 +202,41 @@ function backgroundPresets(b: Brand): { name: string; group: PresetGroup; paint:
   ];
 }
 
+/** Ready-made looks in groups, for the page background and for boxes and circles. */
+function PresetPicker({ presets, label, onPick }: { presets: { name: string; group: PresetGroup; paint: Paint }[]; label: string; onPick: (p: Paint) => void }) {
+  const [group, setGroup] = useState<PresetGroup>("Your colours");
+  return (
+    <div>
+      <p className="mb-2 text-xs text-muted">Tap a look to use it, then fine-tune the colours below.</p>
+      <div role="tablist" aria-label={`Ready-made ${label} looks`} className="mb-3 flex flex-wrap gap-1.5">
+        {PRESET_GROUPS.map((g) => (
+          <button
+            key={g}
+            role="tab"
+            aria-selected={group === g}
+            onClick={() => setGroup(g)}
+            className={`min-h-8 rounded-full border px-2.5 text-xs ${group === g ? "border-cloud bg-cloud/15 font-semibold text-snow" : "border-line text-silver hover:border-cloud"}`}
+          >
+            {g}
+          </button>
+        ))}
+      </div>
+      <div className="grid grid-cols-4 gap-2">
+        {presets.filter((p) => p.group === group).map((p) => (
+          <button
+            key={p.name}
+            title={p.name}
+            aria-label={`${p.name} ${label}`}
+            onClick={() => onPick(p.paint)}
+            className="aspect-[3/4] rounded-md ring-1 ring-line hover:ring-cloud"
+            style={{ background: paintCss(p.paint) }}
+          />
+        ))}
+      </div>
+    </div>
+  );
+}
+
 /** Extra ready-made colours under every colour picker, beyond the brand kit. */
 const MORE_COLOURS = [
   "#FFFFFF", "#F5F5F4", "#D6D3D1", "#78716C", "#292524", "#000000",
@@ -641,7 +676,6 @@ export function Editor({ slug, orgId, timeZone, brand, initialDoc, initialName, 
   // ---- selection overlay -------------------------------------------------
   const selBox = layer ? boxOf(layer) : null;
   const presets = useMemo(() => backgroundPresets(brand), [brand]);
-  const [presetGroup, setPresetGroup] = useState<PresetGroup>("Your colours");
   const swatches = useMemo(
     () => [...new Set([brand.light, brand.dark, brand.primary, brand.secondary, brand.accent, "#FFFFFF", "#000000"].map((c) => c.toUpperCase()))],
     [brand],
@@ -836,32 +870,7 @@ export function Editor({ slug, orgId, timeZone, brand, initialDoc, initialName, 
             />
           ) : (
             <Panel title="Background">
-              <p className="mb-2 text-xs text-muted">Tap a look to use it, then fine-tune the colours below.</p>
-              <div role="tablist" aria-label="Background looks" className="mb-3 flex flex-wrap gap-1.5">
-                {PRESET_GROUPS.map((g) => (
-                  <button
-                    key={g}
-                    role="tab"
-                    aria-selected={presetGroup === g}
-                    onClick={() => setPresetGroup(g)}
-                    className={`min-h-8 rounded-full border px-2.5 text-xs ${presetGroup === g ? "border-cloud bg-cloud/15 font-semibold text-snow" : "border-line text-silver hover:border-cloud"}`}
-                  >
-                    {g}
-                  </button>
-                ))}
-              </div>
-              <div className="grid grid-cols-4 gap-2">
-                {presets.filter((p) => p.group === presetGroup).map((p) => (
-                  <button
-                    key={p.name}
-                    title={p.name}
-                    aria-label={`${p.name} background`}
-                    onClick={() => commit((d) => ({ ...d, background: p.paint }))}
-                    className="aspect-[3/4] rounded-md ring-1 ring-line hover:ring-cloud"
-                    style={{ background: paintCss(p.paint) }}
-                  />
-                ))}
-              </div>
+              <PresetPicker presets={presets} label="background" onPick={(paint) => commit((d) => ({ ...d, background: paint }))} />
               <GradientEditor paint={doc.background} swatches={swatches} onChange={(paint) => commit((d) => ({ ...d, background: paint }), "bg")} />
               <div className="mt-4 border-t border-line pt-4">
                 <p className="mb-2 text-xs font-medium text-silver">Photo behind everything</p>
@@ -1107,6 +1116,7 @@ function LayerInspector({ layer: l, brand, swatches, update, onDelete, onDuplica
         {l.kind === "shape" && (
           <>
             <Seg label="Shape" value={l.shape} onChange={(v) => update({ shape: v })} options={[{ value: "rect", label: "Box" }, { value: "ellipse", label: "Oval" }]} />
+            <PresetPicker presets={backgroundPresets(brand)} label="fill" onPick={(p) => update({ fill: p })} />
             <GradientEditor paint={l.fill} swatches={swatches} onChange={(p) => update({ fill: p }, "fill")} />
             {l.shape === "rect" && <Range label="Corner roundness" min={0} max={Math.min(l.w, l.h) / 2} step={1} value={l.radius ?? 0} onChange={(v) => update({ radius: v }, "radius")} />}
             <Seg label="Outline" value={l.stroke ? "on" : "off"} onChange={(v) => update({ stroke: v === "on" ? { color: brand.accent, width: Math.max(2, Math.min(l.w, l.h) * 0.01) } : undefined })} options={[{ value: "off", label: "None" }, { value: "on", label: "Outline" }]} />
