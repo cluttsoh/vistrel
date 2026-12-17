@@ -9,7 +9,7 @@ import { ownPath } from "@/lib/design/validate";
 import { loadOrg } from "@/lib/tenant";
 import { imagesConfigured } from "@/lib/ai/image";
 import { aiImagesLeft } from "@/lib/ai/usage";
-import { stockConfigured } from "@/lib/design/stock";
+import { SOURCE_INFO, stockSource } from "@/lib/design/stock";
 import type { EditorPhoto } from "../photo-actions";
 import { Editor, type LibraryPicture } from "./editor";
 
@@ -138,7 +138,7 @@ export default async function DesignPage(props: PageProps<"/o/[slug]/create/[id]
       pictures={pictures}
       urls={urls}
       photos={photos}
-      photoTools={{ stock: stockConfigured(), ai: aiOn, aiLeft }}
+      photoTools={{ stock: !!stockSource(), stockSource: stockSource() ? SOURCE_INFO[stockSource()!] : null, ai: aiOn, aiLeft }}
     />
   );
   if (wideNote) {

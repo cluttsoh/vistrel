@@ -4,7 +4,7 @@ import { headers } from "next/headers";
 import { imageMonthlyLimit, imagesConfigured, isImageStyle, runImageJob, type AiImageInput } from "@/lib/ai/image";
 import { aiImagesLeft } from "@/lib/ai/usage";
 import { signPaths } from "@/lib/content/data";
-import { creditLine, downloadUrl, getPexelsPhoto, isPexelsImage, orientationFor, searchPexels, stockConfigured, type StockPhoto } from "@/lib/design/stock";
+import { creditLine, getStockPhoto, isStockImage, orientationFor, parseStockId, searchStock, stockConfigured, type StockPhoto } from "@/lib/design/stock";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { loadOrg } from "@/lib/tenant";
 
@@ -30,7 +30,7 @@ export async function searchStockPhotos(input: { slug: string; query: string; pa
   if (!stockConfigured()) return { error: "Free photos aren't switched on yet." };
   try {
     const orientation = input.width > 0 && input.height > 0 ? orientationFor(input.width, input.height) : null;
-    return await searchPexels(input.query, orientation, Math.max(1, Math.floor(input.page) || 1));
+    return await searchStock(input.query, orientation, Math.max(1, Math.floor(input.page) || 1));
   } catch (err) {
     if ((err as Error).message === "busy") return { error: "Lots of people are searching right now. Try again in a few minutes." };
     console.error("stock search", err);
@@ -38,7 +38,7 @@ export async function searchStockPhotos(input: { slug: string; query: string; pa
   }
 }
 
-/** Copies a Pexels photo into the church's folder so the design can draw and save it. */
+/** Copies a free stock photo into the church's folder so the design can draw and save it. */
 export async function takeStockPhoto(input: { slug: string; id: string; width: number; height: number }): Promise<{ photo?: EditorPhoto; error?: string }> {
   const { supabase, org, userId, canUpload } = await loadOrg(input.slug);
   if (!canUpload) return { error: "Making graphics needs a contributor role or higher." };
@@ -51,17 +51,18 @@ export async function takeStockPhoto(input: { slug: string; id: string; width: n
     .select("id, storage_path, width_px, height_px, title, credit, credit_url")
     .eq("org_id", org.id)
     .eq("kind", "stock")
-    .eq("source_id", input.id)
+    .eq("source_id", input.id.slice(0, 80))
     .eq("status", "ready")
     .order("created_at", { ascending: false })
     .limit(1)
     .maybeSingle();
   let row = had;
   if (!row) {
-    const p = await getPexelsPhoto(input.id);
+    if (!parseStockId(input.id)) return { error: "That photo isn't available any more." };
+    const p = await getStockPhoto(input.id, Math.max(64, input.width), Math.max(64, input.height));
     if (!p) return { error: "That photo isn't available any more." };
-    const url = downloadUrl(p.original, p.width, p.height, Math.max(64, input.width), Math.max(64, input.height));
-    if (!isPexelsImage(url)) return { error: "That photo isn't available any more." };
+    const url = p.download;
+    if (!isStockImage(url, p.source)) return { error: "That photo isn't available any more." };
     const res = await fetch(url, { signal: AbortSignal.timeout(20000) });
     const type = res.headers.get("content-type") ?? "";
     if (!res.ok || !/^image\/(jpeg|png|webp)/.test(type)) return { error: "The photo couldn't be downloaded. Please try again." };
@@ -71,7 +72,7 @@ export async function takeStockPhoto(input: { slug: string; id: string; width: n
     const path = `${org.id}/assets/${crypto.randomUUID()}.${ext}`;
     const { error: upErr } = await admin.storage.from("media").upload(path, body, { contentType: type.split(";")[0], upsert: false, cacheControl: "31536000" });
     if (upErr) return { error: "The photo couldn't be saved. Please try again." };
-    const scale = Math.min(1, Number(new URL(url).searchParams.get("w")) / p.width || 1);
+    const dims = await imageSize(body);
     const { data: ins, error } = await admin
       .from("design_assets")
       .insert({
@@ -79,8 +80,8 @@ export async function takeStockPhoto(input: { slug: string; id: string; width: n
         kind: "stock",
         status: "ready",
         storage_path: path,
-        width_px: Math.round(p.width * scale),
-        height_px: Math.round(p.height * scale),
+        width_px: dims?.width ?? p.width,
+        height_px: dims?.height ?? p.height,
         title: (p.alt || `Photo by ${p.photographer}`).slice(0, 200),
         credit: creditLine(p),
         credit_url: p.pageUrl.slice(0, 500),
@@ -99,6 +100,28 @@ export async function takeStockPhoto(input: { slug: string; id: string; width: n
   const url = urls.get(row.storage_path as string);
   if (!url) return { error: "The photo couldn't be opened. Please try again." };
   return { photo: toPhoto(row, url, "stock") };
+}
+
+/** Width and height read from a JPEG, PNG or WebP file's header. */
+async function imageSize(buf: Buffer): Promise<{ width: number; height: number } | null> {
+  if (buf.length > 24 && buf.readUInt32BE(0) === 0x89504e47) return { width: buf.readUInt32BE(16), height: buf.readUInt32BE(20) };
+  if (buf.length > 30 && buf.toString("ascii", 0, 4) === "RIFF" && buf.toString("ascii", 8, 12) === "WEBP") {
+    const kind = buf.toString("ascii", 12, 16);
+    if (kind === "VP8X") return { width: 1 + buf.readUIntLE(24, 3), height: 1 + buf.readUIntLE(27, 3) };
+    if (kind === "VP8 ") return { width: buf.readUInt16LE(26) & 0x3fff, height: buf.readUInt16LE(28) & 0x3fff };
+    return null;
+  }
+  let i = 2;
+  while (buf[0] === 0xff && buf[1] === 0xd8 && i + 9 < buf.length) {
+    if (buf[i] !== 0xff) return null;
+    const marker = buf[i + 1];
+    const len = buf.readUInt16BE(i + 2);
+    if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
+      return { width: buf.readUInt16BE(i + 7), height: buf.readUInt16BE(i + 5) };
+    }
+    i += 2 + len;
+  }
+  return null;
 }
 
 function toPhoto(

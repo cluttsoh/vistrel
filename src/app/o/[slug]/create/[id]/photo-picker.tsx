@@ -20,6 +20,8 @@ export interface PickedPicture {
 
 export interface PhotoTools {
   stock: boolean;
+  /** where free photos come from, shown with the results as the source asks */
+  stockSource?: { name: string; url: string } | null;
   ai: boolean;
   aiLeft: number;
 }
@@ -30,7 +32,7 @@ const IDEAS = ["sunrise over hills", "candles in a dark church", "autumn leaves"
 const AI_IDEAS = ["a quiet sunrise over a misty valley", "warm candlelight with soft bokeh", "a starry night sky over a small chapel", "golden wheat field at harvest", "gentle watercolour olive branches", "an empty wooden cross on a hill at dawn"];
 
 /**
- * Pictures for the design: the church's library, free stock photos (Pexels)
+ * Pictures for the design: the church's library, free stock photos (Pixabay or Pexels)
  * and AI-made backgrounds. Free photos and AI pictures are copied into the
  * church's own folder first, so the design can draw and save them.
  */
@@ -96,7 +98,7 @@ export function PhotoPicker({
           )}
           {tab === "stock" &&
             (tools.stock ? (
-              <StockTab slug={slug} canvas={canvas} onPicked={(p) => { remember(p); pickPhoto(p); }} />
+              <StockTab slug={slug} canvas={canvas} source={tools.stockSource ?? null} onPicked={(p) => { remember(p); pickPhoto(p); }} />
             ) : (
               <Soon what="Free photos">Search thousands of free, high-quality photos without leaving the editor.</Soon>
             ))}
@@ -186,7 +188,7 @@ function LibraryTab({
   );
 }
 
-function StockTab({ slug, canvas, onPicked }: { slug: string; canvas: { width: number; height: number }; onPicked: (p: EditorPhoto) => void }) {
+function StockTab({ slug, canvas, source, onPicked }: { slug: string; canvas: { width: number; height: number }; source: { name: string; url: string } | null; onPicked: (p: EditorPhoto) => void }) {
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<StockPhoto[] | null>(null);
   const [page, setPage] = useState(1);
@@ -273,10 +275,12 @@ function StockTab({ slug, canvas, onPicked }: { slug: string; canvas: { width: n
           )}
         </div>
       )}
-      <p className="mt-5 text-xs text-muted">
-        Photos provided by{" "}
-        <a href="https://www.pexels.com" target="_blank" rel="noreferrer" className="underline">Pexels</a>. Free to use; we keep the photographer&apos;s name with each photo.
-      </p>
+      {source && (
+        <p className="mt-5 text-xs text-muted">
+          Photos from{" "}
+          <a href={source.url} target="_blank" rel="noreferrer" className="underline">{source.name}</a>. Free to use; we keep the photographer&apos;s name with each photo.
+        </p>
+      )}
     </div>
   );
 }
