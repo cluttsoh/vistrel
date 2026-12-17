@@ -1,4 +1,6 @@
 import { notFound } from "next/navigation";
+import { Notice } from "@/components/ui";
+import { createAdminClient } from "@/lib/supabase/admin";
 import { signPaths } from "@/lib/content/data";
 import { loadBrand, loadCanvasSizes } from "@/lib/design/data";
 import { blankDoc, findTemplate } from "@/lib/design/templates";
@@ -66,7 +68,21 @@ export default async function DesignPage(props: PageProps<"/o/[slug]/create/[id]
   if (brand.logoPath) paths.push(brand.logoPath);
   const urls = Object.fromEntries(await signPaths(supabase, paths));
 
-  return (
+  // Just made by AI graphics: say so, and pass on anything to double-check.
+  let aiNote: string | null = null;
+  const aiJob = typeof search.ai === "string" && /^[0-9a-f-]{36}$/i.test(search.ai) ? search.ai : null;
+  if (aiJob && designId) {
+    const { data: job } = await createAdminClient()
+      .from("ai_generations")
+      .select("note")
+      .eq("id", aiJob)
+      .eq("org_id", org.id)
+      .eq("design_id", designId)
+      .maybeSingle();
+    if (job) aiNote = (job.note as string | null) ?? "";
+  }
+
+  const editor = (
     <Editor
       slug={slug}
       orgId={org.id}
@@ -81,5 +97,17 @@ export default async function DesignPage(props: PageProps<"/o/[slug]/create/[id]
       pictures={pictures}
       urls={urls}
     />
+  );
+  if (aiNote === null) return editor;
+  return (
+    <>
+      <div className="mb-4">
+        <Notice>
+          Made with AI. Check the words, dates and times, change anything you like, then press Save to put it in your library.
+          {aiNote ? ` ${aiNote}` : ""}
+        </Notice>
+      </div>
+      {editor}
+    </>
   );
 }
