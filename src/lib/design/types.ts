@@ -114,9 +114,25 @@ export interface QrLayer extends LayerBase {
 /** Light rays, mountains, waves and other drawn scenery. */
 export interface ArtLayer extends LayerBase {
   kind: "art";
-  art: "rays" | "mountains" | "waves" | "candle" | "snow" | "stars" | "hills" | "cross" | "dots" | "hazard" | "bokeh" | "garland" | "blossom";
+  art: ArtKind;
   colors: string[];
+  /** How many pieces (snow, confetti, lights...): 0.3 to 2.5, default 1. */
+  density?: number;
+  /** How big each piece is: 0.4 to 2.5, default 1. */
+  scale?: number;
+  /** Soft focus, 0 to 1 (a fraction of the layer's short side, at most 3%). */
+  blur?: number;
+  flipX?: boolean;
+  flipY?: boolean;
+  /** Changes the random scatter ("Shuffle"). The same seed always draws the same. */
+  seed?: number;
 }
+
+export const ART_KINDS = [
+  "rays", "mountains", "waves", "candle", "snow", "stars", "hills", "cross", "dots", "hazard", "bokeh", "garland", "blossom",
+  "confetti", "watercolor", "florals", "leaves", "hearts", "geometric", "ribbons", "rings", "sparkles", "clouds", "sunburst", "fireworks", "brush",
+] as const;
+export type ArtKind = (typeof ART_KINDS)[number];
 
 export type WidgetKind = "clock" | "countdown" | "weather";
 
