@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
 import { Button, Notice, Select } from "@/components/ui";
+import { fitImage, videoInfo } from "@/lib/content/fit";
 import { md5Of } from "@/lib/content/md5";
 import { createClient } from "@/lib/supabase/client";
 import { registerMedia } from "./actions";
@@ -14,6 +15,7 @@ export interface SizeOption {
 }
 
 type Fit = "fill" | "fit" | "original";
+
 
 interface Props {
   slug: string;
@@ -180,53 +182,4 @@ export function Uploader({ slug, orgId, sizes, places = [], defaultPlace = null,
       ))}
     </div>
   );
-}
-
-/** Renders a picture at exactly w×h. "fit" letterboxes over a blurred copy of itself. */
-async function fitImage(file: File, w: number, h: number, mode: "fill" | "fit"): Promise<Blob> {
-  const bmp = await createImageBitmap(file);
-  const canvas = document.createElement("canvas");
-  canvas.width = w;
-  canvas.height = h;
-  const ctx = canvas.getContext("2d");
-  if (!ctx) throw new Error("this browser can't resize pictures.");
-  ctx.imageSmoothingQuality = "high";
-
-  const cover = Math.max(w / bmp.width, h / bmp.height);
-  const drawScaled = (scale: number) => {
-    const dw = bmp.width * scale;
-    const dh = bmp.height * scale;
-    ctx.drawImage(bmp, (w - dw) / 2, (h - dh) / 2, dw, dh);
-  };
-
-  if (mode === "fill") {
-    drawScaled(cover);
-  } else {
-    ctx.filter = "blur(40px) brightness(0.55)";
-    drawScaled(cover * 1.1);
-    ctx.filter = "none";
-    drawScaled(Math.min(w / bmp.width, h / bmp.height));
-  }
-  bmp.close();
-
-  return new Promise((resolve, reject) =>
-    canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("couldn't encode the picture."))), "image/jpeg", 0.92),
-  );
-}
-
-function videoInfo(file: File): Promise<{ w: number | null; h: number | null; ms: number | null }> {
-  return new Promise((resolve) => {
-    const url = URL.createObjectURL(file);
-    const v = document.createElement("video");
-    v.preload = "metadata";
-    v.onloadedmetadata = () => {
-      resolve({ w: v.videoWidth || null, h: v.videoHeight || null, ms: Number.isFinite(v.duration) ? Math.round(v.duration * 1000) : null });
-      URL.revokeObjectURL(url);
-    };
-    v.onerror = () => {
-      resolve({ w: null, h: null, ms: null });
-      URL.revokeObjectURL(url);
-    };
-    v.src = url;
-  });
 }
