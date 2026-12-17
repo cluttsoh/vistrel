@@ -3,7 +3,10 @@ import { signPaths } from "@/lib/content/data";
 import { loadBrand, loadCanvasSizes } from "@/lib/design/data";
 import { shelfFor } from "@/lib/design/templates";
 import { docPaths, type DesignDoc } from "@/lib/design/types";
+import { aiConfigured, monthlyLimit } from "@/lib/ai/run";
+import { aiUsedThisMonth } from "@/lib/ai/usage";
 import { loadOrg } from "@/lib/tenant";
+import { AiBox } from "./ai-box";
 import { Gallery, type SavedDesign } from "./gallery";
 
 export const metadata = { title: "Create" };
@@ -11,10 +14,11 @@ export const metadata = { title: "Create" };
 export default async function CreatePage(props: PageProps<"/o/[slug]/create">) {
   const { slug } = await props.params;
   const search = await props.searchParams;
-  const { supabase, org, userId, canEdit, canUpload } = await loadOrg(slug);
+  const { supabase, org, userId, canEdit, canUpload, needsApproval } = await loadOrg(slug);
 
   const added = typeof search.added === "string" ? search.added : null;
-  const [{ brand, saved }, sizes, { data: rows }] = await Promise.all([
+  const aiOn = aiConfigured();
+  const [{ brand, saved }, sizes, { data: rows }, aiUsed] = await Promise.all([
     loadBrand(supabase, org),
     loadCanvasSizes(supabase, org.id),
     supabase
@@ -23,6 +27,7 @@ export default async function CreatePage(props: PageProps<"/o/[slug]/create">) {
       .eq("org_id", org.id)
       .order("updated_at", { ascending: false })
       .limit(60),
+    aiOn && canUpload ? aiUsedThisMonth(org.id).catch(() => 0) : Promise.resolve(0),
   ]);
 
   // Designs with no picture in the library yet (e.g. just added from a pack).
@@ -66,6 +71,9 @@ export default async function CreatePage(props: PageProps<"/o/[slug]/create">) {
         </div>
       )}
       {!canUpload && <div className="mb-6"><Notice>You can look around, but making graphics needs a contributor role or higher.</Notice></div>}
+      <div className="mb-10">
+        <AiBox slug={slug} sizes={sizes} configured={aiOn} canCreate={canUpload} used={aiUsed} limit={monthlyLimit()} needsApproval={needsApproval} />
+      </div>
       <Gallery
         slug={slug}
         brand={brand}
