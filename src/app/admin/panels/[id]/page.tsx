@@ -8,7 +8,7 @@ import { controllerLabel, loadCatalog, sourceLabel } from "@/lib/admin/catalog";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { assignPanel } from "../../actions";
 import { bindPlayer, queueRegistration, retirePanel, updatePanel } from "../../setup-actions";
-import { setSimulateOffline } from "../../health/actions";
+import { setDemoScreen, setSimulateOffline } from "../../health/actions";
 import { durationSince } from "@/lib/health/data";
 
 export default async function PanelDetail(props: PageProps<"/admin/panels/[id]">) {
@@ -43,6 +43,10 @@ export default async function PanelDetail(props: PageProps<"/admin/panels/[id]">
     panel_vnnox: { simulate_offline: boolean } | null;
     organizations: { slug: string } | null;
   } | null);
+  // Demo screen flag (null before the demo_screens migration).
+  const demoRes = await createAdminClient().from("panel_vnnox").select("simulated").eq("panel_id", panel.id).maybeSingle();
+  const demoScreen = demoRes.error ? null : Boolean((demoRes.data as { simulated?: boolean } | null)?.simulated);
+  const live = process.env.VNNOX_MODE === "live";
   let link: { model_id: string | null; model_source_id: string | null } | null = null;
   if (catalog.dbReady) {
     const { data } = await createAdminClient().from("panels").select("model_id, model_source_id").eq("id", panel.id).maybeSingle();
@@ -193,12 +197,25 @@ export default async function PanelDetail(props: PageProps<"/admin/panels/[id]">
                   <Link href={`/o/${health.organizations.slug}/panels/${panel.id}#health`} className="text-cloud hover:underline">open it</Link>
                 </p>
               )}
-              {process.env.VNNOX_MODE !== "live" && panel.org_id && staffRole !== "installer" && (
+              {(!live || demoScreen) && panel.org_id && staffRole !== "installer" && (
                 <form action={setSimulateOffline} className="pt-2">
                   <input type="hidden" name="panel_id" value={panel.id} />
                   <input type="hidden" name="offline" value={health.panel_vnnox?.simulate_offline ? "0" : "1"} />
                   <input type="hidden" name="back" value={page} />
-                  <Button variant="ghost">{health.panel_vnnox?.simulate_offline ? "Bring back online (mock)" : "Simulate offline (mock)"}</Button>
+                  <Button variant="ghost">{health.panel_vnnox?.simulate_offline ? "Bring back online (simulated)" : "Simulate offline (simulated)"}</Button>
+                </form>
+              )}
+              {demoScreen !== null && panel.org_id && staffRole !== "installer" && (
+                <form action={setDemoScreen} className="space-y-1 pt-2">
+                  <input type="hidden" name="panel_id" value={panel.id} />
+                  <input type="hidden" name="demo" value={demoScreen ? "0" : "1"} />
+                  <input type="hidden" name="back" value={page} />
+                  <p className="text-xs text-muted">
+                    {demoScreen
+                      ? "Demo screen: never sent to NovaStar, simulated even when the app is live."
+                      : "Real screen: goes to NovaStar when the app is live."}
+                  </p>
+                  <Button variant="ghost">{demoScreen ? "Make it a real screen" : "Make it a demo screen"}</Button>
                 </form>
               )}
             </div>

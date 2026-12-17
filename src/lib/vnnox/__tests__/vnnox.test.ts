@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { createPlayerPlatform, MockPlayerPlatform, VnnoxPermissionError, VnnoxPlayerPlatform } from "../index";
+import { createPlayerPlatform, isSimulatedPlayer, MockPlayerPlatform, RoutedPlayerPlatform, VnnoxPermissionError, VnnoxPlayerPlatform } from "../index";
 import { RateLimitBudgetExceeded, RateLimiter } from "../rate-limit";
 import { buildAuthHeaders, checksum } from "../signing";
 
@@ -121,5 +121,32 @@ describe("live platform transport", () => {
     expect(err).toBeInstanceOf(VnnoxPermissionError);
     expect(err.options.retryable).toBe(false);
     expect(calls[0].vendorCode).toBe("INSUFFICIENT_PERMISSIONS");
+  });
+});
+
+describe("live mode with demo screens", () => {
+  it("live mode routes real players to VNNOX and mock- players to the mock", async () => {
+    const sent: { url: string; body: unknown }[] = [];
+    const live = new VnnoxPlayerPlatform({
+      appKey: "k",
+      appSecret: "s",
+      fetchImpl: (async (url: string, init: RequestInit) => {
+        sent.push({ url, body: JSON.parse(String(init.body)) });
+        return new Response(JSON.stringify({ success: [], fail: [] }), { status: 200 });
+      }) as unknown as typeof fetch,
+    });
+    const routed = new RoutedPlayerPlatform(live);
+    expect(routed.name).toBe("vnnox");
+    await routed.setBrightness(["abc123", "mock-panel-9"], 30);
+    expect(sent).toHaveLength(1);
+    expect(sent[0].body).toEqual({ playerIds: ["abc123"], value: 30 });
+    expect(routed.mock.players.get("mock-panel-9")?.brightness).toBe(30);
+    expect(isSimulatedPlayer("mock-panel-9")).toBe(true);
+    expect(isSimulatedPlayer("abc123")).toBe(false);
+  });
+
+  it("createPlayerPlatform wraps live mode in the router", () => {
+    const p = createPlayerPlatform({ VNNOX_MODE: "live", VNNOX_APP_KEY: "k", VNNOX_APP_SECRET: "s" });
+    expect(p).toBeInstanceOf(RoutedPlayerPlatform);
   });
 });

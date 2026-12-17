@@ -37,7 +37,7 @@ export default async function PanelRegistry(props: PageProps<"/admin/panels">) {
           <Notice>
             {live
               ? "NovaStar is live: queued serials are added to our VNNOX account, and player IDs link up once each panel connects."
-              : "NovaStar is in mock mode: registrations are simulated until enterprise approval comes through and VNNOX_MODE is set to live."}
+              : "NovaStar is in mock mode: registrations are simulated until VNNOX_MODE is set to live (NovaStar approval is done)."}
           </Notice>
           {waiting > 0 && (
             <form action={queueRegistration}>

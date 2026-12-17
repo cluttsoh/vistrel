@@ -6,6 +6,7 @@
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { PlayerPlatform } from "../vnnox/adapter";
+import { isSimulatedPlayer, simulatedPlayerId } from "../vnnox/routed";
 import { buildProgramForPanel, type ProgramDraft } from "./program";
 import { loadWalls } from "./walls-db";
 import { chainedLeadFor } from "../schedule/walls";
@@ -105,18 +106,25 @@ export async function processPublishQueue(
 
 async function playerIdFor(db: SupabaseClient, platform: PlayerPlatform, panelId: string | null): Promise<string> {
   if (!panelId) throw new PlayerPlatformError("Job has no panel", { retryable: false });
-  const { data, error } = await db
+  let { data, error } = await db
     .from("panel_vnnox")
-    .select("player_id")
+    .select("player_id, simulated")
     .eq("panel_id", panelId)
     .maybeSingle();
+  if (error) {
+    // Before the demo_screens migration there is no simulated column.
+    ({ data, error } = await db.from("panel_vnnox").select("player_id").eq("panel_id", panelId).maybeSingle());
+  }
   if (error) throw new Error(error.message);
-  if (!data?.player_id) {
-    // The mock player stands in for any screen, bound or not, so the whole flow works before VNNOX.
-    if (platform.name === "mock") return `mock-${panelId}`;
+  const row = data as { player_id: string | null; simulated?: boolean } | null;
+  // The mock player stands in for any screen, bound or not, so the whole flow works before VNNOX.
+  if (platform.name === "mock") return row?.player_id ?? simulatedPlayerId(panelId);
+  // Demo screens stay simulated in live mode.
+  if (row?.simulated) return simulatedPlayerId(panelId);
+  if (!row?.player_id) {
     throw new PlayerPlatformError("Panel is not bound to a VNNOX player yet", { retryable: false });
   }
-  return data.player_id as string;
+  return row.player_id;
 }
 
 /** How long a signed emergency picture stays valid: past VNNOX's 24-hour cap. */
@@ -250,7 +258,7 @@ async function runJob(
       const playerId = await playerIdFor(db, platform, target);
       await platform.requestScreenshot(playerId, String(p.noticeUrl));
       // The mock has no camera: the app shows the simulator's picture instead.
-      if (platform.name === "mock" && typeof p.screenshot_id === "string") {
+      if (isSimulatedPlayer(playerId) && typeof p.screenshot_id === "string") {
         await db
           .from("panel_screenshots")
           .update({ status: "simulated", received_at: new Date().toISOString() })

@@ -106,9 +106,11 @@ call. Every method is mapped to the official OpenAPI pages at developer-en.vnnox
 | restart | `POST /v2/player/real-time-control/reboot` | advanced |
 | requestScreenshot | `POST /v2/player/real-time-control/screen-capture` (result POSTed to noticeUrl) | advanced |
 
-"Advanced" calls answer 403 `INSUFFICIENT_PERMISSIONS` until the VNNOX account passes
-enterprise authentication (business license upload); the adapter raises
-`VnnoxPermissionError` (not retried). VNNOX has no playlist priorities, so the base playlist's
+"Advanced" calls answer 403 `INSUFFICIENT_PERMISSIONS` on an account without enterprise
+authentication; the adapter raises `VnnoxPermissionError` (not retried). Our account was approved
+on 2026-12-17 and advanced calls now pass the permission check (re-tested). VNNOX checks that a
+player is ours before it validates a body, so request bodies get their first real check once a
+panel is on the account. VNNOX has no playlist priorities, so the base playlist's
 pages get schedules for every gap the scheduled programs leave, then all day after the
 planned horizon. Fades are sent as cuts: the fade effect's name is not in the public docs.
 
@@ -121,8 +123,14 @@ marks registrations "simulated" and never writes fake player IDs. `panels.vendor
 
 Check credentials without changing anything: `VNNOX_APP_KEY=... VNNOX_APP_SECRET=... npm run vnnox:check`.
 
-Keep `VNNOX_MODE=mock` until the account has enterprise authentication and at least one
-panel is bound in `panel_vnnox`: in live mode, jobs for unbound screens fail on purpose.
+Demo screens: `panel_vnnox.simulated` (Admin > panel > "Make it a demo screen") keeps a panel on
+the in-memory stand-in even when `VNNOX_MODE=live`. In live mode `createPlayerPlatform` returns a
+`RoutedPlayerPlatform`: player IDs starting `mock-` go to the mock, the rest to VNNOX. Demo screens
+are never registered with NovaStar. Demo Church's screens are marked by the demo_screens migration.
+
+Going live: run the demo_screens migration, get one real panel on the account (its player ID shows
+in `npm run vnnox:check`), link it in the panel registry, then set `VNNOX_MODE=live` in Netlify and
+redeploy. In live mode, jobs for real screens with no player ID fail on purpose.
 
 ## How content reaches a screen
 
@@ -197,7 +205,7 @@ panel is bound in `panel_vnnox`: in live mode, jobs for unbound screens fail on 
   designs; a chained wall gets one wide picture), uploads it under `<org_id>/emergency/`, then
   `start_emergency()` records it (one open alert per org; a new one replaces it) and the app queues
   priority-100 `emergency` jobs. `end_emergency()` queues cancels, and screens fall back to their plan.
-- Live mode needs NovaStar enterprise auth (the emergency endpoint returns 403 until then).
+- Live mode needs NovaStar enterprise auth (approved 2026-12-17). Demo screens get a simulated takeover.
 
 ## Next build steps
 
