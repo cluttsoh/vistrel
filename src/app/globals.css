@@ -51,3 +51,23 @@ h3 {
     opacity: 1;
   }
 }
+
+/* Printing (e.g. a play report for a sponsor): light paper, no app chrome. */
+@media print {
+  :root {
+    --color-midnight: #ffffff;
+    --color-midnight-2: #ffffff;
+    --color-midnight-3: #f3f4f6;
+    --color-line: #d1d5db;
+    --color-snow: #111827;
+    --color-silver: #1f2937;
+    --color-muted: #4b5563;
+  }
+  html {
+    color-scheme: light;
+  }
+  body > div > header,
+  header:has(nav) {
+    display: none;
+  }
+}

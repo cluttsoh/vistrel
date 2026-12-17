@@ -8,6 +8,7 @@ import { processPanelRegistry } from "../../src/lib/publish/registry";
 import { createPlayerPlatform } from "../../src/lib/vnnox/index";
 import { processHealthChecks } from "../../src/lib/health/check";
 import { processScreenshots } from "../../src/lib/health/screenshots";
+import { processPlayCounts } from "../../src/lib/reports/count";
 
 const publishWorker = async () => {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -56,6 +57,14 @@ const publishWorker = async () => {
     await processScreenshots(db);
   } catch (err) {
     console.warn("screenshots failed", (err as Error).message);
+  }
+
+  // Play reports: add each screen's time on screen every few minutes.
+  try {
+    const plays = await processPlayCounts(db);
+    if (plays.rows > 0 && plays.counted > 0) console.log("play-counts", plays);
+  } catch (err) {
+    console.warn("play counts failed", (err as Error).message);
   }
 };
 

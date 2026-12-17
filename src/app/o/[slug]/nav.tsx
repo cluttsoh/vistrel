@@ -10,6 +10,7 @@ const items = [
   { href: "/library", label: "Library" },
   { href: "/playlists", label: "Playlists" },
   { href: "/schedule", label: "Plan ahead" },
+  { href: "/reports", label: "Reports" },
   { href: "/approvals", label: "Approvals" },
   { href: "/emergency", label: "Emergency" },
   { href: "/settings", label: "Settings" },
