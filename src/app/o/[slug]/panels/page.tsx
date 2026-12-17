@@ -1,7 +1,9 @@
 import Link from "next/link";
 import { ConfirmButton } from "@/components/confirm-button";
 import { PanelSimulator } from "@/components/panel-simulator";
-import { Button, Card, PageHeader, StatusDot } from "@/components/ui";
+import { Button, ButtonLink, Card, PageHeader, StatusDot } from "@/components/ui";
+import { SizeGuideButton } from "@/components/size-guide";
+import { px, screenShapes, wallSizeChart } from "@/lib/content/wall-sizes";
 import { loadDesignParts, loadPlaylists, loadScheduleRows, loadScreens, rulesForScreen } from "@/lib/content/data";
 import { loadEmergencyState, takeoversFor } from "@/lib/emergency/data";
 import { loadWalls } from "@/lib/publish/walls-db";
@@ -14,7 +16,7 @@ import { EditGroupToggle, GroupEditor } from "./group-editor";
 
 export default async function PanelsPage(props: PageProps<"/o/[slug]/panels">) {
   const { slug } = await props.params;
-  const { supabase, org, canManage, canManageScreen, words } = await loadOrg(slug);
+  const { supabase, org, canManage, canManageScreen, canUpload, words } = await loadOrg(slug);
 
   const [{ data: panels }, walls, rows, playlists, emergency, alerts] = await Promise.all([
     supabase
@@ -50,6 +52,15 @@ export default async function PanelsPage(props: PageProps<"/o/[slug]/panels">) {
     heightPx: s.heightPx,
     groupId: wallOf(s.id)?.id ?? null,
   }));
+
+  const shapes = screenShapes(
+    (panels ?? []).map((p) => ({
+      model: p.model as string | null,
+      name: (p.friendly_name ?? p.serial_number) as string,
+      widthPx: screenById.get(p.id as string)?.widthPx ?? 1080,
+      heightPx: screenById.get(p.id as string)?.heightPx ?? 1920,
+    })),
+  );
 
   return (
     <>
@@ -116,6 +127,62 @@ export default async function PanelsPage(props: PageProps<"/o/[slug]/panels">) {
           Group screens that hang next to each other. Make one wide design for the group and each screen shows its part,
           and plans aimed at the group reach every screen in it.
         </p>
+        {shapes.length > 0 && (
+          <Card className="mt-4">
+            <h3 className="font-semibold">Picture sizes for screens side by side</h3>
+            <p className="mt-1 text-sm text-muted">
+              Every screen has a fixed size, so a row of them is always an exact size too. Make your picture this size and it
+              lines up perfectly, with each screen showing its part.
+            </p>
+            <ol className="mt-3 grid gap-2 text-sm sm:grid-cols-3">
+              {[
+                ["Group them", "Below, add the screens left to right as you face them."],
+                ["Make the picture", "In Create, pick the group under “Make it for”. Or download a size guide for Canva or Photoshop."],
+                ["Upload or save", "Upload the wide picture in the Library and pick the group. We split it for each screen."],
+              ].map(([t, b], i) => (
+                <li key={t} className="flex gap-2.5 rounded-xl bg-midnight-3 p-3">
+                  <span className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-cloud text-xs font-bold text-white">{i + 1}</span>
+                  <span><span className="block font-semibold">{t}</span><span className="text-muted">{b}</span></span>
+                </li>
+              ))}
+            </ol>
+            {shapes.map((shape) => (
+              <div key={`${shape.widthPx}x${shape.heightPx}`} className="mt-5">
+                <p className="text-sm">
+                  <span className="font-semibold">{shape.label}</span>{" "}
+                  <span className="text-muted">· one screen is {px(shape.widthPx, shape.heightPx)} px · you have {shape.screens}</span>
+                </p>
+                <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
+                  {wallSizeChart(shape.widthPx, shape.heightPx).map((z) => (
+                    <div key={z.count} className={`rounded-xl border p-3 ${z.count <= shape.screens ? "border-line bg-midnight-2" : "border-dashed border-line"}`}>
+                      <div className="flex h-9 items-end gap-[3px]" aria-hidden>
+                        {Array.from({ length: z.count }, (_, i) => (
+                          <span key={i} className="block min-w-0 flex-1 rounded-[3px] bg-cloud/80" style={{ maxWidth: Math.max(8, Math.round(36 * (shape.widthPx / shape.heightPx))), height: 36 }} />
+                        ))}
+                      </div>
+                      <p className="mt-2 text-xs font-semibold text-muted">{z.count === 1 ? "1 screen" : `${z.count} side by side`}</p>
+                      <p className="text-sm font-bold tabular-nums">{px(z.widthPx, z.heightPx)}</p>
+                      <SizeGuideButton
+                        className="-ml-2 mt-1"
+                        partWidths={Array.from({ length: z.count }, () => shape.widthPx)}
+                        heightPx={shape.heightPx}
+                        name={`size-guide-${z.count}-screens-${z.widthPx}x${z.heightPx}`}
+                      >
+                        Guide
+                      </SizeGuideButton>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ))}
+            {shapes.length > 1 && (
+              <p className="mt-4 text-xs text-muted">
+                Different models can share one picture only when they are the same height. Their widths can differ: the picture is
+                just the widths added up.
+              </p>
+            )}
+          </Card>
+        )}
         <div className="mt-4 space-y-3">
           {walls.map((w) => {
             const ordered = [...w.members].sort((a, b) => a.position - b.position);
@@ -165,6 +232,21 @@ export default async function PanelsPage(props: PageProps<"/o/[slug]/panels">) {
                       );
                     })}
                   </div>
+                </div>
+                <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2">
+                  {canUpload && (
+                    <ButtonLink href={`/o/${slug}/create/new?size=${encodeURIComponent(`g:${w.id}`)}`} variant="secondary">
+                      Design for this group
+                    </ButtonLink>
+                  )}
+                  <SizeGuideButton
+                    partWidths={ordered.map((m) => m.widthPx)}
+                    heightPx={g.heightPx}
+                    labels={ordered.map((m) => screenById.get(m.panelId)?.name ?? "")}
+                    name={`size-guide-${w.name.replace(/[^a-z0-9]+/gi, "-").toLowerCase()}-${g.widthPx}x${g.heightPx}`}
+                  >
+                    Size guide for Canva or Photoshop ({px(g.widthPx, g.heightPx)})
+                  </SizeGuideButton>
                 </div>
                 {managesWall(w) && (
                   <EditGroupToggle

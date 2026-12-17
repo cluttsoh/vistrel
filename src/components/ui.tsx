@@ -58,21 +58,58 @@ export function Card({ children, className = "" }: { children: ReactNode; classN
   return <div className={`rounded-2xl border border-line bg-midnight-2 p-5 shadow-[var(--shadow-card)] ${className}`}>{children}</div>;
 }
 
+export interface Crumb {
+  label: string;
+  href: string;
+}
+
+/**
+ * Where this page sits, as links back up: "Screens / Lobby left". On phones
+ * only the nearest parent shows, as a big "‹ Screens" back link.
+ */
+export function Breadcrumbs({ trail, current }: { trail: Crumb[]; current?: string }) {
+  if (trail.length === 0) return null;
+  const parent = trail[trail.length - 1];
+  return (
+    <nav aria-label="Breadcrumb" className="mb-3 print:hidden">
+      <Link
+        href={parent.href}
+        className="-ml-1 inline-flex min-h-11 items-center gap-1 rounded-lg px-1 text-sm font-medium text-cloud hover:underline sm:hidden"
+      >
+        <span aria-hidden className="text-lg leading-none">‹</span> {parent.label}
+      </Link>
+      <ol className="hidden flex-wrap items-center gap-1.5 text-sm sm:flex">
+        {trail.map((c) => (
+          <li key={c.href} className="flex items-center gap-1.5">
+            <Link href={c.href} className="font-medium text-cloud hover:underline">{c.label}</Link>
+            <span aria-hidden className="text-muted">/</span>
+          </li>
+        ))}
+        {current && <li aria-current="page" className="max-w-[28ch] truncate text-muted">{current}</li>}
+      </ol>
+    </nav>
+  );
+}
+
 export function PageHeader({
   title,
   subtitle,
   action,
   eyebrow,
+  crumbs,
 }: {
   title: string;
   subtitle?: string;
   action?: ReactNode;
   /** Small spaced capitals above the title, e.g. the date. */
   eyebrow?: string;
+  /** Pages above this one, outermost first. The title is the last step. */
+  crumbs?: Crumb[];
 }) {
   return (
     <div className="mb-7 flex flex-wrap items-end justify-between gap-4">
       <div className="min-w-0">
+        {crumbs && <Breadcrumbs trail={crumbs} current={title} />}
         {eyebrow && <p className="text-xs font-semibold uppercase tracking-[0.08em] text-cloud">{eyebrow}</p>}
         <h1 className={`${eyebrow ? "mt-1.5 " : ""}text-[28px] font-bold leading-tight tracking-[-0.015em] sm:text-[34px]`}>{title}</h1>
         {subtitle && <p className="mt-1.5 max-w-2xl text-[15px] text-muted">{subtitle}</p>}

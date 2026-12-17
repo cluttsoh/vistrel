@@ -2,6 +2,8 @@
 
 import { useState, useTransition } from "react";
 import { Button, Notice } from "@/components/ui";
+import { SizeGuideButton } from "@/components/size-guide";
+import { px } from "@/lib/content/wall-sizes";
 import { saveGroup } from "./actions";
 
 export interface PickScreen {
@@ -34,6 +36,10 @@ export function GroupEditor({ slug, screens, group, onDone }: Props) {
     (s) => !picked.includes(s.id) && (!s.groupId || s.groupId === group?.id) && (height === undefined || s.heightPx === height),
   );
   const totalW = picked.reduce((sum, id) => sum + (byId.get(id)?.widthPx ?? 0), 0);
+  // Free screens left out only because they are a different height.
+  const wrongHeight = height === undefined ? [] : screens.filter(
+    (s) => !picked.includes(s.id) && (!s.groupId || s.groupId === group?.id) && s.heightPx !== height,
+  );
 
   const move = (i: number, d: -1 | 1) =>
     setPicked((p) => {
@@ -113,10 +119,30 @@ export function GroupEditor({ slug, screens, group, onDone }: Props) {
             </p>
           )
         )}
-        {picked.length > 1 && (
+        {wrongHeight.length > 0 && (
           <p className="mt-2 text-xs text-muted">
-            Designs for this group are made on one wide canvas, {totalW}×{height}px.
+            {wrongHeight.map((s) => s.name).join(", ")} can&apos;t join this row: {wrongHeight.length > 1 ? "they are" : "it is"} a
+            different height ({wrongHeight[0].heightPx}px, this row is {height}px). Screens side by side must be the same height to share one picture.
           </p>
+        )}
+        {picked.length > 1 && height !== undefined && (
+          <div className="mt-3 rounded-xl bg-midnight-3 p-3 text-sm">
+            <p>
+              One picture for this group is <span className="font-bold tabular-nums">{px(totalW, height)} px</span>.
+            </p>
+            <p className="mt-1 text-xs text-muted">
+              {picked.map((id, i) => `Screen ${i + 1}: ${byId.get(id)?.widthPx ?? 0} px wide`).join(" · ")}
+            </p>
+            <SizeGuideButton
+              className="-ml-2 mt-1"
+              partWidths={picked.map((id) => byId.get(id)?.widthPx ?? 0)}
+              heightPx={height}
+              labels={picked.map((id) => byId.get(id)?.name ?? "")}
+              name={`size-guide-${picked.length}-screens-${totalW}x${height}`}
+            >
+              Download a size guide for Canva or Photoshop
+            </SizeGuideButton>
+          </div>
         )}
       </div>
 

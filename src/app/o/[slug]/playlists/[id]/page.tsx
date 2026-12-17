@@ -85,6 +85,7 @@ export default async function PlaylistPage(props: PageProps<"/o/[slug]/playlists
   return (
     <>
       <PageHeader
+        crumbs={[{ label: "Playlists", href: `/o/${slug}/playlists` }]}
         title={playlist.name}
         subtitle={
           mode === "propose"

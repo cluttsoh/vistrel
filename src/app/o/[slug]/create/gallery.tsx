@@ -168,6 +168,12 @@ export function Gallery({ slug, brand, sizes, designs, urls, shelf, canCreate, t
                 <option key={s.key} value={s.key}>{s.label}</option>
               ))}
             </Select>
+            {!sizes.some((s) => s.partWidths.length > 1) && (
+              <p className="mt-1.5 text-xs text-muted">
+                One picture across screens side by side?{" "}
+                <Link href={`/o/${slug}/panels`} className="font-medium text-cloud hover:underline">Group them on Screens</Link> and the group shows up here.
+              </p>
+            )}
           </div>
         </div>
 

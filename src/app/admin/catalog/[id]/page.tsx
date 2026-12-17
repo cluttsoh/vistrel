@@ -28,8 +28,7 @@ export default async function CatalogModel(props: PageProps<"/admin/catalog/[id]
 
   return (
     <>
-      <PageHeader title={model.name} subtitle={`${model.code}${model.summary ? ` · ${model.summary}` : ""}`} />
-      <p className="-mt-4 mb-4 text-sm"><Link href="/admin/catalog" className="text-cloud hover:underline">Back to the catalog</Link></p>
+      <PageHeader crumbs={[{ label: "Panel catalog", href: "/admin/catalog" }]} title={model.name} subtitle={`${model.code}${model.summary ? ` · ${model.summary}` : ""}`} />
       {typeof error === "string" && <div className="mb-4"><Notice tone="error">{error}</Notice></div>}
       {typeof notice === "string" && <div className="mb-4"><Notice>{notice}</Notice></div>}
       {model.status === "retired" && <div className="mb-4"><Notice tone="warn">Retired: hidden when registering panels. Panels already registered keep it.</Notice></div>}

@@ -12,6 +12,9 @@ export interface SizeOption {
   label: string;
   widthPx: number;
   heightPx: number;
+  /** A group of screens side by side ("g:<id>"): the picture opens in Create to be split. */
+  groupKey?: string;
+  parts?: number;
 }
 
 type Fit = "fill" | "fit" | "original";
@@ -50,6 +53,19 @@ export function Uploader({ slug, orgId, sizes, places = [], defaultPlace = null,
   async function handleFiles(files: FileList | null) {
     if (!files || files.length === 0) return;
     const supabase = createClient();
+    if (size.groupKey) {
+      setMessages([]);
+      setBusy(`Sizing ${files[0].name} for ${size.parts} screens…`);
+      try {
+        const path = await uploadWide(supabase, files[0]);
+        router.push(`/o/${slug}/create/new?size=${encodeURIComponent(size.groupKey)}&picture=${encodeURIComponent(path)}`);
+      } catch (err) {
+        setBusy(null);
+        setMessages([{ tone: "error", text: `${files[0].name}: ${(err as Error).message}` }]);
+      }
+      if (input.current) input.current.value = "";
+      return;
+    }
     const notes: typeof messages = [];
     for (const [i, file] of [...files].entries()) {
       setBusy(`Uploading ${i + 1} of ${files.length}: ${file.name}`);
@@ -63,6 +79,25 @@ export function Uploader({ slug, orgId, sizes, places = [], defaultPlace = null,
     setMessages(notes);
     if (input.current) input.current.value = "";
     router.refresh();
+  }
+
+  /**
+   * One wide picture for screens side by side: sized to the whole row, stored
+   * in the church's folder, then opened in Create, which shows the split and
+   * saves one graphic per screen.
+   */
+  async function uploadWide(supabase: ReturnType<typeof createClient>, file: File): Promise<string> {
+    if (!file.type.startsWith("image/") || file.type === "image/gif") {
+      throw new Error("only JPG, PNG or WebP pictures can be split across screens. Upload videos for each screen on its own.");
+    }
+    if (file.size > MAX_BYTES) throw new Error("files can be up to 500 MB.");
+    const blob = await fitImage(file, size.widthPx, size.heightPx, fit === "fit" ? "fit" : "fill");
+    const path = `${orgId}/${crypto.randomUUID()}.jpg`;
+    const { error } = await supabase.storage
+      .from("media")
+      .upload(path, blob, { contentType: "image/jpeg", upsert: false, cacheControl: "31536000" });
+    if (error) throw new Error(error.message);
+    return path;
   }
 
   async function uploadOne(supabase: ReturnType<typeof createClient>, file: File) {
@@ -135,11 +170,24 @@ export function Uploader({ slug, orgId, sizes, places = [], defaultPlace = null,
       )}
       <div className="grid gap-3 sm:grid-cols-[1fr_1fr_auto] sm:items-end">
         <Select label="Size for" value={sizeIndex} onChange={(e) => setSizeIndex(Number(e.target.value))}>
-          {sizes.map((s, i) => (
-            <option key={s.label} value={i}>
-              {s.label}
-            </option>
-          ))}
+          {sizes.map((s, i) =>
+            s.groupKey ? null : (
+              <option key={s.label} value={i}>
+                {s.label}
+              </option>
+            ),
+          )}
+          {sizes.some((s) => s.groupKey) && (
+            <optgroup label="One picture across screens side by side">
+              {sizes.map((s, i) =>
+                s.groupKey ? (
+                  <option key={s.label} value={i}>
+                    {s.label}
+                  </option>
+                ) : null,
+              )}
+            </optgroup>
+          )}
         </Select>
         <Select label="Pictures that don't match" value={fit} onChange={(e) => setFit(e.target.value as Fit)}>
           <option value="fill">Fill the screen (trim the edges)</option>
@@ -172,7 +220,9 @@ export function Uploader({ slug, orgId, sizes, places = [], defaultPlace = null,
       >
         <span className="font-medium text-silver">{busy ?? "Drop graphics or videos here"}</span>
         <span className="mt-1 text-xs">
-          JPG, PNG, WebP or GIF pictures are sized to exactly {size.widthPx}×{size.heightPx}. MP4 videos upload as they are.
+          {size.groupKey
+            ? `One wide JPG, PNG or WebP picture, sized to exactly ${size.widthPx}×${size.heightPx}. Next you'll see how it splits across the ${size.parts} screens, then press Save.`
+            : `JPG, PNG, WebP or GIF pictures are sized to exactly ${size.widthPx}×${size.heightPx}. MP4 videos upload as they are.`}
         </span>
       </button>
       {messages.map((m, i) => (

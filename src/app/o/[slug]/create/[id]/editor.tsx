@@ -572,10 +572,12 @@ export function Editor({ slug, orgId, timeZone, brand, initialDoc, initialName, 
   );
 
   return (
-    <div className="relative left-1/2 w-screen max-w-[1600px] -translate-x-1/2 px-4 sm:px-6">
+    <div className="w-full">
       {/* Top bar */}
       <div className="mb-4 flex flex-wrap items-center gap-3">
-        <Link href={`/o/${slug}/create`} className="min-h-11 content-center text-sm text-muted hover:text-snow">← Create</Link>
+        <Link href={`/o/${slug}/create`} className="inline-flex min-h-11 items-center gap-1 text-sm font-medium text-cloud hover:underline">
+          <span aria-hidden className="text-lg leading-none">‹</span> Create
+        </Link>
         <input
           value={name}
           onChange={(e) => setName(e.target.value)}
